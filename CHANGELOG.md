@@ -7,6 +7,21 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [0.5.1-beta] — 2026-12-02
+
+### Fixed
+
+- `oniops plan --auth-header` was accepted but never passed to the planner's workers, so planned runs against
+  authenticated targets went in without credentials. The header now reaches every worker, including the failover
+  retry, and the Investigation Planner panel and `/api/plan/start` accept it too.
+
+### Changed
+
+- `oniops plan --target` is optional, matching the planner panel in the web UI.
+- The README describes the 0.5.0 features (planner, exploration graph, HTTP evidence and replay, noise governor,
+  approval log, MCP server, detection pack) and their limits.
+
+
 ## [0.5.0-beta] — 2026-12-02
 
 ### Added
