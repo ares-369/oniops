@@ -1264,6 +1264,7 @@
         <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-crosshairs-gps"></i> Coverage by Target</div><span style="color:var(--text-dim);font-size:11px;">verified = independently proven</span></div><div class="panel-body" id="covTargets" style="color:var(--text-muted);">&mdash;</div></div>
         <div class="panel" style="margin-top:16px;"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-graph-outline"></i> Exploration Lineage</div><span class="badge badge-neutral" id="explStats">&mdash;</span></div><div class="panel-body" id="explList" style="color:var(--text-muted);">&mdash;</div></div>
         <div class="panel" style="margin-top:16px;"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-compare-horizontal"></i> Captured HTTP Evidence</div><span class="badge badge-neutral" id="trafStats">&mdash;</span></div><div class="panel-body" id="trafList" style="color:var(--text-muted);">&mdash;</div></div>
+        <div class="panel" style="margin-top:16px;"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-format-list-bulleted"></i> Interception &amp; Approval Log</div><span class="badge badge-neutral" id="apprStats">&mdash;</span></div><div class="panel-body" id="apprList" style="color:var(--text-muted);">&mdash;</div></div>
       </section>
 
       <!-- VIEW 4: KALI ARSENAL & TOOL INSTALLER -->
@@ -1881,6 +1882,15 @@
         const rows = caps.map(c => `<tr><td>${escH(c.method)}</td><td style="max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:monospace" title="${escH(c.url)}">${escH(c.url)}</td><td>${c.status || '&mdash;'}</td><td style="font-family:monospace">${escH(c.target_ip)}</td><td>${c.finding_id ? ('#' + c.finding_id) : '&mdash;'}</td><td style="font-family:monospace; color:var(--text-dim)" title="${escH(c.sha256)}">${escH(String(c.sha256 || '').slice(0,10))}</td></tr>`).join('');
         document.getElementById('trafList').innerHTML = rows ? `<div class="table-wrap"><table><thead><tr><th>Method</th><th>URL</th><th>Status</th><th>Target</th><th>Finding</th><th>Evidence</th></tr></thead><tbody>${rows}</tbody></table></div>` : _intelEmpty('No captured HTTP evidence yet.');
       } catch (e) { document.getElementById('trafList').innerHTML = _intelErr(e); }
+
+      try {
+        const a = await fetch('/api/approvals').then(r => r.json());
+        const ds = a.decisions || [];
+        document.getElementById('apprStats').textContent = `${ds.length} decision(s)`;
+        const dcol = {'auto-approved':'var(--text-dim)', 'approved':'#22c55e', 'denied':'#ef4444', 'pending':'#f59e0b'};
+        const rows = ds.map(d => `<tr><td><span style="color:${dcol[d.decision] || 'var(--text-muted)'}">${escH(d.decision)}</span></td><td>${escH(d.risk)}</td><td>${escH(d.method)}</td><td style="max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:monospace" title="${escH(d.action)}">${escH(d.action)}</td><td style="font-family:monospace">${escH(d.target)}</td></tr>`).join('');
+        document.getElementById('apprList').innerHTML = rows ? `<div class="table-wrap"><table><thead><tr><th>Decision</th><th>Risk</th><th>Method</th><th>Action</th><th>Target</th></tr></thead><tbody>${rows}</tbody></table></div>` : _intelEmpty('No interception decisions recorded yet.');
+      } catch (e) { document.getElementById('apprList').innerHTML = _intelErr(e); }
     }
 
     function loadGraph() {

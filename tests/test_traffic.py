@@ -127,3 +127,21 @@ class TestReplay:
         # out.lab is not in SCOPE -> replay must refuse via ScopeViolation.
         with pytest.raises(ScopeViolation):
             store.replay(rec["evidence_id"], _Runner("HTTP/1.1 200 OK"), SCOPE)
+
+
+class TestReplayApprovals:
+    def test_replay_records_auto_approval(self, store):
+        from oniops.approvals import ApprovalLedger
+        rec = store.record_exchange(url="http://app.lab/a", method="GET",
+                                    target_ip="10.0.0.5", status=200, resp_body="x")
+        store.replay(rec["evidence_id"], _Runner("HTTP/1.1 200 OK"), SCOPE)
+        decs = ApprovalLedger(store.db_path).list_decisions()
+        assert any(d["decision"] == "auto-approved" and d["method"] == "GET" for d in decs)
+
+    def test_refused_replay_records_denial(self, store):
+        from oniops.approvals import ApprovalLedger
+        rec = store.record_exchange(url="http://app.lab/a", method="POST",
+                                    target_ip="10.0.0.5", status=200, resp_body="x")
+        store.replay(rec["evidence_id"], _Runner(""), SCOPE)
+        decs = ApprovalLedger(store.db_path).list_decisions()
+        assert any(d["decision"] == "denied" for d in decs)

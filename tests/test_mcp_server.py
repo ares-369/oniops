@@ -85,7 +85,15 @@ class TestServerBuild:
             "oniops_list_findings", "oniops_get_finding", "oniops_attack_paths",
             "oniops_coverage", "oniops_list_jobs", "oniops_exploration_graph",
             "oniops_search_traces", "oniops_list_captures", "oniops_get_capture",
+            "oniops_list_approvals", "oniops_get_approval",
         }
+
+    def test_approval_tools_data(self, db):
+        from oniops.approvals import ApprovalLedger
+        ApprovalLedger(db).evaluate_and_record(action="GET /x", method="GET",
+                                               assessment="A1", target="10.0.0.5")
+        assert len(M.list_approvals_data(db, assessment="A1")) == 1
+        assert "error" in M.get_approval_data(db, 9999)
 
 
 class TestTrafficTools:

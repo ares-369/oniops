@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .approvals import ApprovalLedger
 from .exploration import ExplorationStore
 from .findings import FindingsLedger
 from .graph import build_graph
@@ -113,6 +114,19 @@ def get_capture_data(db_path: str | Path, capture_id: int) -> dict:
     return c if c else {"error": f"no capture with id {capture_id}"}
 
 
+def list_approvals_data(db_path: str | Path, assessment: str = "",
+                        target: str = "", limit: int = 100) -> list[dict]:
+    """Recorded action approval decisions (interception log)."""
+    return ApprovalLedger(db_path).list_decisions(
+        assessment=assessment or "", target=target or "", limit=limit)
+
+
+def get_approval_data(db_path: str | Path, decision_id: int) -> dict:
+    """One approval decision by id, or an error dict."""
+    d = ApprovalLedger(db_path).get_decision(int(decision_id))
+    return d if d else {"error": f"no decision with id {decision_id}"}
+
+
 # --- MCP server --------------------------------------------------------------
 
 def build_server(db_path: str | Path, cidrs: list[str]):
@@ -181,6 +195,16 @@ def build_server(db_path: str | Path, cidrs: list[str]):
     def oniops_get_capture(capture_id: int) -> dict:
         """Fetch one captured HTTP exchange (redacted) by evidence id."""
         return get_capture_data(db, capture_id)
+
+    @server.tool()
+    def oniops_list_approvals(assessment: str = "", target: str = "", limit: int = 100) -> list[dict]:
+        """List recorded action approval decisions (auto-approved/approved/denied/pending)."""
+        return list_approvals_data(db, assessment, target, limit)
+
+    @server.tool()
+    def oniops_get_approval(decision_id: int) -> dict:
+        """Fetch one approval decision by id."""
+        return get_approval_data(db, decision_id)
 
     return server
 

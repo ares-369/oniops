@@ -145,12 +145,19 @@ class TrafficStore:
         if not cap:
             return {"error": f"no capture with id {capture_id}"}
         method = str(cap["method"]).upper()
+        from .approvals import ApprovalLedger
+        appr = ApprovalLedger(self.db_path)
         if method not in _IDEMPOTENT:
+            appr.evaluate_and_record(action=f"replay {cap['url']}", method=method,
+                                     target=cap["target_ip"], assessment=cap["assessment"],
+                                     approved=False, reason="non-idempotent replay refused")
             return {"error": f"replay refused: {method} is not idempotent; "
                              "only GET/HEAD are replayed to avoid destructive requests"}
         url = cap["url"]
         host = _host_of(url)
         ip = scope.resolve(host).ip  # re-check scope at replay time
+        appr.evaluate_and_record(action=f"replay {url}", method=method, target=ip,
+                                 assessment=cap["assessment"])
         cmd = ["curl", "-ksS", "--max-time", "8", "--max-filesize", "1048576",
                "--max-redirs", "0", "--proto", "=http,https"]
         cmd += ["-I"] if method == "HEAD" else ["-i"]

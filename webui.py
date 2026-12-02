@@ -1268,6 +1268,16 @@ def api_exploration():
     return jsonify(exploration_graph_data(DB_PATH, request.args.get("assessment", "")))
 
 
+@app.route("/api/approvals")
+def api_approvals():
+    """Recorded action approval decisions (interception log), filterable by
+    ?assessment= and ?target=."""
+    from oniops.approvals import ApprovalLedger
+    return jsonify({"decisions": ApprovalLedger(DB_PATH).list_decisions(
+        assessment=request.args.get("assessment", ""),
+        target=request.args.get("target", ""))})
+
+
 @app.route("/api/traffic")
 def api_traffic():
     """Captured HTTP evidence exchanges (redacted), filterable by

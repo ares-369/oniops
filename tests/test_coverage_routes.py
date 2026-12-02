@@ -48,6 +48,13 @@ def test_coverage_and_exploration_routes(cfg_path, tmp_path, monkeypatch):
     assert tr.status_code == 200
     assert len(tr.get_json()["captures"]) == 1
 
+    from oniops.approvals import ApprovalLedger
+    ApprovalLedger(str(test_db)).evaluate_and_record(
+        action="GET /login", method="GET", assessment="A1", target="10.0.0.5")
+    ap = client.get("/api/approvals?assessment=A1")
+    assert ap.status_code == 200
+    assert len(ap.get_json()["decisions"]) == 1
+
     html = client.get("/").get_data(as_text=True)
     assert 'data-view="coverage"' in html
     assert 'id="view-coverage"' in html
