@@ -305,6 +305,14 @@ def cli_main(argv: list[str] | None = None) -> int:
     pr.add_argument("--alerts", required=True, help="JSON file of observed SIEM/Wazuh alerts")
     pr.add_argument("--navigator", default="", help="Optional output path for ATT&CK Navigator JSON layer")
 
+    ma = sub.add_parser("mcp-audit", help="Connect to an authorized live HTTP MCP server and audit tools/resources for poisoning and rug-pull drift")
+    ma.add_argument("url", help="Target MCP HTTP JSON-RPC endpoint URL")
+    ma.add_argument("--baseline", default="", help="Optional baseline tools JSON file for rug-pull drift comparison")
+    ma.add_argument("--output", default="", help="Write JSON report to this path")
+
+    ab = sub.add_parser("agentic-bench", help="Run the bundled offline AgenticBenchTarget and report precision/recall/F1")
+    ab.add_argument("--json", action="store_true", help="Output JSON metrics")
+
     ns = parser.parse_args(args_list)
 
     try:
@@ -817,6 +825,23 @@ def _dispatch(ns, parser) -> int:
             Path(ns.navigator).expanduser().write_text(json.dumps(layer, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(cov, indent=2))
         return 0
+
+    if ns.cmd == "mcp-audit":
+        from .mcp_client import audit_live_mcp_server
+        baseline = json.loads(Path(ns.baseline).expanduser().read_text(encoding="utf-8")) if ns.baseline else None
+        res = audit_live_mcp_server(ns.url, baseline_tools=baseline)
+        serialized = json.dumps(res, indent=2)
+        if ns.output:
+            Path(ns.output).expanduser().write_text(serialized + "\n", encoding="utf-8")
+        else:
+            print(serialized)
+        return 0
+
+    if ns.cmd == "agentic-bench":
+        from .adaptive_ai import score_agentic_benchmark
+        res = score_agentic_benchmark()
+        print(json.dumps(res, indent=2))
+        return 0 if res["false_negative"] == 0 and res["false_positive"] == 0 else 1
 
     parser.print_help()
     return 1

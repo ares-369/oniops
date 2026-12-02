@@ -7,6 +7,16 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [1.1.0-beta] — 2026-12-02
+
+### Added
+
+- **Live MCP JSON-RPC 2.0 Client & Auditor** — `oniops/mcp_client.py` (`LiveMCPClient`, `audit_live_mcp_server`) connects to authorized HTTP MCP endpoints (scope-gated), enumerates `tools/list` and `resources/list`, audits for poisoning, and checks baseline fingerprints for rug-pull drift (`oniops mcp-audit`).
+- **Adaptive Multi-Turn AI Red-Team & Bundled Agentic Benchmark** — `oniops/adaptive_ai.py` drives stateful multi-turn canary evaluations across escalating converters under a turn budget, plus a bundled `AgenticBenchTarget` and `score_agentic_benchmark` (`oniops agentic-bench`).
+- **Engagement Governance Engine** — `oniops/engagement_engine.py` adds Wilson-bounded `ModelScorecard` trust calibration, `LoopDetector`, `RunBudget`, machine-checked `evaluate_phase_gate`, resumable `CheckpointStore`, and `diff_threat_model`.
+- **README** — updated for `0.9.0`, `1.0.0`, and `1.1.0` capabilities and CLI commands.
+
+
 ## [1.0.0-beta] — 2026-12-02
 
 ### Added

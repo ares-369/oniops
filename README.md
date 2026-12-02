@@ -224,6 +224,25 @@ still edit `config.yaml` (scope and attack host), see
   - **Deterministic validation engine** (`oniops/validation/`, `oniops validate`): declarative
     non-destructive `ValidationTemplate` runner enforcing scope gating, preconditions, guaranteed
     `finally` cleanup, and independent deterministic verification with SHA-256 evidence digests.
+- **Unified Identity, Kubernetes RBAC, Multi-Cloud IAM & Attack Chains** (new in 0.9.0) —
+  `oniops identity-audit` (`oniops/identity_graph.py`) ingests Active Directory / BloodHound JSON,
+  Kubernetes RBAC manifests, and AWS/Azure/GCP IAM policies into one normalized graph and computes
+  shortest privilege-escalation paths to high-value targets; `oniops/attack_chains.py` enforces
+  account-lockout safety margins and correlates verified footholds with redacted credential
+  fingerprints into `VERIFIED_CHAIN` paths.
+- **Attack Narratives, Operator Steering, Continuous Drift & Purple-Team Coverage** (new in 1.0.0) —
+  `oniops/narrative.py` generates chronological Markdown/JSON storylines; `oniops/steering.py`
+  provides live pause/resume, intent reprioritization, and explicit approve/deny gates;
+  `oniops/continuous.py` computes change-aware surface diffs and remediation SLAs; and
+  `oniops purple-report` (`oniops/purple_team.py`) scores authorized test runs against SIEM/Wazuh
+  alerts and exports color-coded ATT&CK Navigator layers.
+- **Live MCP Client, Adaptive Multi-Turn AI Red-Team & Governance Engine** (new in 1.1.0) —
+  `oniops mcp-audit` (`oniops/mcp_client.py`) connects to live HTTP MCP servers to enumerate and
+  audit tools/resources for poisoning and rug-pull drift; `oniops agentic-bench`
+  (`oniops/adaptive_ai.py`) runs adaptive multi-turn converter escalation and a bundled local
+  agentic benchmark; and `oniops/engagement_engine.py` adds Wilson-bounded model verdict
+  scorecards, agent loop/budget guards, machine-checked phase quality gates, resumable
+  checkpoints, and threat-model drift checks.
 - **Safety and audit controls** — explicit CIDR/host scope allow-list with
   multi-record DNS rebinding and embedded command IP verification,
   non-destructive command guard, SHA-256 hashes of stored evidence,
