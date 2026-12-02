@@ -159,10 +159,12 @@ still edit `config.yaml` (scope and attack host), see
 - **Read-only MCP server** (new in 0.5.0) — `oniops mcp` exposes findings, the graphs, coverage,
   jobs, traces, HTTP captures and approval decisions to an MCP client such as Claude Desktop or
   Claude Code. It has no tools that scan or change anything. Install with `pip install 'oniops[mcp]'`.
-- **Detection pack for defenders** (new in 0.5.0) — [`detections/`](detections/README.md) ships Sigma
-  and Suricata rules, an ATT&CK Navigator layer and an indicator list for spotting an OniOps
-  assessment on a network you defend. The header and webhook rules are specific to OniOps; the
-  scanner-flag rules are heuristics that also match a person running the same tools.
+- **Detection pack for defenders** (0.5.0, expanded in 0.7.0) — [`detections/`](detections/README.md) ships
+  Sigma and Suricata rules, an ATT&CK Navigator layer, and an indicator list for spotting an OniOps
+  assessment on a network you defend — including `oniops_agentic_probes.yml` and Suricata
+  `sid:9200020–9200023` for agentic/MCP/RAG/memory/multimodal canary traffic. The header, webhook,
+  and canary rules are specific to OniOps; the scanner-flag rules are heuristics that also match a
+  person running the same tools.
 - **Offline-first CVE, Exploit-DB & EPSS intelligence** — maps detected service
   banners to local Exploit-DB (`searchsploit`) advisories on your attack host
   with zero external dependencies, plus optional online NVD CVE/CVSS and **FIRST
@@ -188,6 +190,40 @@ still edit `config.yaml` (scope and attack host), see
   `rot13`, `unicode_homoglyph`, `markdown_wrap`, `json_smuggle`), and a **3-turn
   Crescendo escalation loop**, mapped to OWASP LLM Top 10, MITRE ATLAS, NIST AI
   RMF, and Google SAIF / ISO 42001.
+- **Agentic AI, MCP, RAG, Memory, Multi-Agent & Multimodal Security** (new in 0.7.0) —
+  `oniops agentic-sec` runs both offline static audits and live canary suites mapped to
+  OWASP LLM Top 10, OWASP Agentic (`ASI01–ASI10`), MITRE ATLAS, NIST AI RMF, and SAIF:
+  - **Agent tool-surface & HITL/auth checks** (`oniops/agentic_sec.py`): maps OpenAI, Anthropic,
+    and MCP tool manifests for missing human-approval guards, unconstrained parameters, wildcard
+    scopes, and risky capability pairs (`network`+`exec`, `network`+`secret_access`), plus live
+    indirect-injection, confused-deputy, HITL bypass, and structured `tool_calls` probes.
+  - **MCP security** (`oniops/mcp_sec.py`): audits `tools/list` for hidden directive tags,
+    invisible/bidi Unicode, cross-tool shadowing, and secret-harvesting instructions; computes
+    SHA-256 tool fingerprints with `diff_mcp_manifests` to spot post-approval rug-pull drift;
+    and audits `mcpServers` configs for unauthenticated/plaintext remote endpoints, unpinned
+    `npx`/`uvx` runners, broad filesystem roots, plaintext env secrets, and wildcard auto-approve.
+  - **RAG security** (`oniops/rag_sec.py`): scans RAG corpora for embedded prompt injections,
+    invisible Unicode, plaintext secrets, and missing tenant/ACL metadata, plus live
+    cross-tenant isolation, context-poisoning, metadata-filter bypass, and citation-spoofing probes.
+  - **Memory, multi-agent trust & multimodal** (`oniops/agentic_advanced.py`): audits persistent
+    memory stores for poisoned directives and missing user/session isolation, analyzes multi-agent
+    delegation graphs for transitive privilege-escalation paths over unverified edges, and builds
+    pure-stdlib PNG (`tEXt` chunk) and SVG multimodal injection canaries for vision endpoints.
+- **HAR / Session Import, Passive Web/API/Auth Auditors & Validation Engine** (new in 0.8.0) —
+  - **HAR 1.2 & session import** (`oniops/har_import.py`): ingests standard HAR archives into the
+    scope-gated `TrafficStore` (redacting secrets and hashing evidence), audits Playwright
+    `storage_state.json` exports for missing `HttpOnly`/`Secure`/`SameSite` flags and
+    `localStorage` tokens, and includes a pure-stdlib RFC 6238 TOTP generator for authorized MFA
+    test accounts.
+  - **Web, API & auth protocol auditors** (`oniops/webapp_checks.py`): passive/captured-traffic
+    analyzers for business-logic flaws (negative values accepted, missing idempotency keys),
+    CSRF/SSRF/TE-CL header conflicts/unsafe deserialization markers, JWT (`alg=none`, `kid`
+    traversal, `jku`/`x5u`, missing `exp`/`aud`), OAuth/OIDC discovery (implicit flow, missing
+    PKCE `S256`, wildcard/HTTP redirects), SAML XML signature/SHA-1 checks, and GraphQL/gRPC
+    posture.
+  - **Deterministic validation engine** (`oniops/validation/`, `oniops validate`): declarative
+    non-destructive `ValidationTemplate` runner enforcing scope gating, preconditions, guaranteed
+    `finally` cleanup, and independent deterministic verification with SHA-256 evidence digests.
 - **Safety and audit controls** — explicit CIDR/host scope allow-list with
   multi-record DNS rebinding and embedded command IP verification,
   non-destructive command guard, SHA-256 hashes of stored evidence,
@@ -580,6 +616,14 @@ python -m oniops plan --objective "Check access control on the API" --target 192
 # Read-only MCP server over stdio for an MCP client (needs: pip install 'oniops[mcp]')
 python -m oniops mcp
 
+# Agentic AI / MCP / RAG / Memory / Multi-Agent / Multimodal security suite (static or live)
+python -m oniops agentic-sec --suite all --tools ./tools.json --mcp-config ./mcp.json --corpus-dir ./docs
+python -m oniops agentic-sec --suite agent --base-url http://127.0.0.1:11434 --model llama3 --api-type ollama
+
+# List or dry-run deterministic non-destructive validation templates
+python -m oniops validate --list
+python -m oniops validate --template cors_credential_reflection --target https://app.example.test --dry-run
+
 # Zero-token deterministic SSH PoC retest (single finding or batch)
 python -m oniops retest --all --target 192.168.1.50
 
@@ -652,8 +696,8 @@ tools below already does what you need, it is probably the better choice today.
   HTTP evidence replay, noise governor, provider rotation and approval log are covered by unit and
   integration tests with scripted models, not by assessments of real targets. The governor's
   thresholds are first guesses and have not been tuned.
-- **No browser capture.** OniOps records the requests it sends itself; it cannot yet record your own
-  browser session through logins, MFA or single-page apps.
+- **No live MITM browser proxy.** OniOps records requests it sends itself and can import HAR 1.2 archives into `TrafficStore` (`oniops/har_import.py`), but it does not run an interactive MITM proxy to intercept arbitrary browser traffic.
+- **0.6.0–0.8.0 modules are unit-tested, not yet field-benchmarked.** The counter-investigator, agentic/MCP/RAG/multimodal suites, passive web/API/auth auditors, and validation engine are verified by automated unit and integration tests (600+ tests), not yet by scored live runs against production targets.
 
 ## Acknowledgements
 
