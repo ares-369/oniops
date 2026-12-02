@@ -955,7 +955,7 @@ def _dispatch(ns, parser) -> int:
 
     if ns.cmd == "purple-report":
         from .purple_team import evaluate_purple_coverage, export_navigator_layer, load_tests_file, tests_from_history
-        from .siem import SIEMError, SIEMSettings, get_connector, load_alert_file
+        from .siem import SIEMError, SIEMSettings, fetch_for_tests, get_connector, load_alert_file
         try:
             since, until = _parse_window(ns.since, ns.until)
             if ns.tests:
@@ -967,7 +967,8 @@ def _dispatch(ns, parser) -> int:
                 source = f"file {ns.alerts}"
             else:
                 settings = SIEMSettings.from_config(get_config())
-                alerts_data = get_connector(settings).fetch_alerts(since, until)
+                alerts_data = fetch_for_tests(get_connector(settings), tests_data, since, until,
+                                              window_minutes=ns.window)
                 source = f"{settings.type} {settings.url or settings.path}".strip()
         except (SIEMError, ValueError, OSError) as exc:
             print(f"error: {exc}", file=sys.stderr)

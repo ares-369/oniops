@@ -20,9 +20,11 @@ never returned or logged.
 from __future__ import annotations
 
 import csv
+import ipaddress
 import json
 import os
 import re
+import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -299,8 +301,12 @@ class SIEMConnector:
         headers, auth = self._auth_headers()
         headers.update(kw.pop("headers", {}))
         try:
-            resp = requests.request(method, url, headers=headers, auth=auth, timeout=self.s.timeout,
-                                    verify=self._verify(), allow_redirects=False, **kw)
+            with warnings.catch_warnings():
+                # verify_tls: false is the operator's explicit choice (self-signed SIEM certs);
+                # describe() reports it, so don't repeat a warning on every page.
+                warnings.simplefilter("ignore")
+                resp = requests.request(method, url, headers=headers, auth=auth, timeout=self.s.timeout,
+                                        verify=self._verify(), allow_redirects=False, **kw)
         except requests.RequestException as exc:
             raise SIEMError(f"{self.s.type}: cannot reach {url.split('?')[0]}: {type(exc).__name__}") from exc
         if resp.status_code >= 400:
@@ -314,8 +320,22 @@ class SIEMConnector:
             raise SIEMError(f"{self.s.type}: HTTP {resp.status_code} {str(reason)[:300]}".strip())
         return resp
 
-    def fetch_alerts(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+    def fetch_alerts(self, start: datetime, end: datetime, *, techniques: list[str] | None = None,
+                     hosts: list[str] | None = None) -> list[dict[str, Any]]:
         raise NotImplementedError
+
+    @staticmethod
+    def _keep(a: dict[str, Any], techniques: list[str] | None, hosts: list[str] | None) -> bool:
+        if techniques:
+            roots = {t.split(".")[0] for t in techniques}
+            if not any(t.split(".")[0] in roots for t in a["techniques"]):
+                return False
+        if hosts:
+            hs = {h.lower() for h in hosts}
+            vals = {str(a.get(k) or "").lower() for k in ("host", "host_ip", "src_ip", "dst_ip")}
+            if not (hs & vals):
+                return False
+        return True
 
     def test(self) -> dict[str, Any]:
         end = datetime.now(timezone.utc)
@@ -326,7 +346,16 @@ class SIEMConnector:
 
 
 class SearchIndexConnector(SIEMConnector):
-    """Elasticsearch / OpenSearch / Wazuh indexer ``_search`` with ``search_after`` paging."""
+    """Elasticsearch / OpenSearch / Wazuh indexer ``_search`` with ``search_after`` paging.
+
+    Only alerts that carry an ATT&CK technique are requested, and when the caller
+    passes the tests' techniques and hosts those are filtered on the server too, so
+    a busy SIEM does not fill ``max_alerts`` with unrelated alerts.
+    """
+
+    def _fields(self, key: str) -> list[str]:
+        v = self.s.field_map.get(key)
+        return [v] if isinstance(v, str) else list(v) if v else list(_FIELDS[self.schema][key])
 
     def _indices(self, start: datetime, end: datetime) -> str:
         idx = self.s.index or _DEFAULT_INDEX[self.s.type]
@@ -340,7 +369,8 @@ class SearchIndexConnector(SIEMConnector):
             idx = ",".join(days)
         return idx
 
-    def fetch_alerts(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+    def fetch_alerts(self, start: datetime, end: datetime, *, techniques: list[str] | None = None,
+                     hosts: list[str] | None = None) -> list[dict[str, Any]]:
         if not self.s.url:
             raise SIEMError(f"{self.s.type}: integrations.siem.url is not set")
         time_field = (self.s.field_map.get("time") if isinstance(self.s.field_map.get("time"), str)
@@ -348,6 +378,24 @@ class SearchIndexConnector(SIEMConnector):
         must: list[dict[str, Any]] = [{"range": {time_field: {"gte": _iso(start), "lte": _iso(end)}}}]
         if self.s.query:
             must.append({"query_string": {"query": self.s.query}})
+        tech_fields = self._fields("techniques")
+        if techniques:
+            # prefix on the parent technique matches the parent and all its sub-techniques
+            roots = sorted({t.split(".")[0].upper() for t in techniques})
+            must.append({"bool": {"minimum_should_match": 1, "should": [
+                {"prefix": {f: r}} for f in tech_fields for r in roots]}})
+        else:
+            must.append({"bool": {"minimum_should_match": 1, "should": [{"exists": {"field": f}} for f in tech_fields]}})
+        if hosts:
+            ips = [h for h in hosts if _is_ip(h)]
+            names = [h for h in hosts if not _is_ip(h)]
+            should: list[dict[str, Any]] = []
+            for key in ("host_ip", "src_ip", "dst_ip"):
+                if ips:
+                    should += [{"terms": {f: ips}} for f in self._fields(key)]
+            if names or ips:
+                should += [{"terms": {f: names + ips}} for f in self._fields("host")]
+            must.append({"bool": {"minimum_should_match": 1, "should": should}})
         body: dict[str, Any] = {"size": min(500, self.s.max_alerts), "query": {"bool": {"filter": must}},
                                 "sort": [{time_field: "asc"}], "track_total_hits": False}
         url = f"{self.s.url}/{self._indices(start, end)}/_search?ignore_unavailable=true&allow_no_indices=true"
@@ -365,7 +413,8 @@ class SearchIndexConnector(SIEMConnector):
 
 
 class SplunkConnector(SIEMConnector):
-    def fetch_alerts(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+    def fetch_alerts(self, start: datetime, end: datetime, *, techniques: list[str] | None = None,
+                     hosts: list[str] | None = None) -> list[dict[str, Any]]:
         if not self.s.url:
             raise SIEMError("splunk: integrations.siem.url is not set (management port, e.g. https://splunk:8089)")
         base = self.s.query or f"search index={self.s.index or _DEFAULT_INDEX['splunk']}"
@@ -384,11 +433,12 @@ class SplunkConnector(SIEMConnector):
             res = row.get("result") if isinstance(row, dict) else None
             if isinstance(res, dict):
                 out.append(normalise_alert(res, "splunk", self.s.field_map, "splunk"))
-        return out[: self.s.max_alerts]
+        return [a for a in out if self._keep(a, techniques, hosts)][: self.s.max_alerts]
 
 
 class SentinelConnector(SIEMConnector):
-    def fetch_alerts(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+    def fetch_alerts(self, start: datetime, end: datetime, *, techniques: list[str] | None = None,
+                     hosts: list[str] | None = None) -> list[dict[str, Any]]:
         if not self.s.workspace_id:
             raise SIEMError("sentinel: integrations.siem.workspace_id is not set")
         if not os.getenv(self.s.token_env):
@@ -404,15 +454,17 @@ class SentinelConnector(SIEMConnector):
             for row in table_data.get("rows") or []:
                 out.append(normalise_alert(dict(zip(cols, row, strict=False)), "sentinel",
                                            self.s.field_map, "sentinel"))
-        return out[: self.s.max_alerts]
+        return [a for a in out if self._keep(a, techniques, hosts)][: self.s.max_alerts]
 
 
 class FileConnector(SIEMConnector):
-    def fetch_alerts(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+    def fetch_alerts(self, start: datetime, end: datetime, *, techniques: list[str] | None = None,
+                     hosts: list[str] | None = None) -> list[dict[str, Any]]:
         if not self.s.path:
             raise SIEMError("file: integrations.siem.path is not set")
         return [a for a in load_alert_file(self.s.path, self.s.field_map)
-                if not a["timestamp"] or start <= (parse_time(a["timestamp"]) or start) <= end][: self.s.max_alerts]
+                if (not a["timestamp"] or start <= (parse_time(a["timestamp"]) or start) <= end)
+                and self._keep(a, techniques, hosts)][: self.s.max_alerts]
 
 
 def load_alert_file(path: str | Path, field_map: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -443,6 +495,33 @@ def load_alert_file(path: str | Path, field_map: dict[str, Any] | None = None) -
                     if isinstance(d, dict):
                         docs.append(d.get("result") or d.get("_source") or d)
     return [normalise_alert(d, "file", field_map, "file") for d in docs if isinstance(d, dict)]
+
+
+def _is_ip(v: str) -> bool:
+    try:
+        ipaddress.ip_address(v)
+        return True
+    except ValueError:
+        return False
+
+
+def fetch_for_tests(connector: SIEMConnector, tests: list[dict[str, Any]], start: datetime, end: datetime,
+                    *, window_minutes: float = 15.0, skew_minutes: float = 2.0) -> list[dict[str, Any]]:
+    """Fetch only the alerts that could match ``tests``: their techniques, their hosts, and the
+    span from the first test start to the last test end plus the window (inside start..end)."""
+    from .purple_team import _techs
+
+    techs = sorted({t for x in tests for t in _techs(x.get("techniques") or x.get("technique"))})
+    if not tests or not techs:
+        return []
+    hosts = sorted({str(h).strip() for x in tests for h in (x.get("target"), x.get("source")) if h})
+    times = [parse_time(x.get(k)) for x in tests for k in ("start", "started", "end", "finished")]
+    times = [t for t in times if t]
+    if times and all(parse_time(x.get("start") or x.get("started")) for x in tests):
+        start = max(start, min(times) - timedelta(minutes=skew_minutes))
+        end = min(end, max(times) + timedelta(minutes=window_minutes))
+    all_have_hosts = all(x.get("target") or x.get("source") for x in tests)
+    return connector.fetch_alerts(start, end, techniques=techs, hosts=hosts if all_have_hosts else None)
 
 
 def get_connector(settings: SIEMSettings) -> SIEMConnector:

@@ -32,8 +32,15 @@ PyPI version `0.8.0b1` (`0.8.0b0` belonged to a withdrawn pre-release and cannot
 - **Account-lockout guard** — playbook steps running `hydra` must declare
   `max_attempts_per_account` and `lockout_threshold` and are refused when unsafe.
 
+- **Live-tested against Wazuh 4.14**: an SSH login as a non-existent user from the OniOps host was
+  matched to Wazuh rule 5710 (T1110.001) by `purple-report` within a second of the attempt.
+
 ### Changed
 
+- Connectors only request alerts that carry an ATT&CK technique, and `purple-report` asks for the
+  tests' techniques, hosts and time span on the server side. Before this, a busy SIEM (about 100k
+  Wazuh alerts a day in the test lab) filled `max_alerts` with unrelated alerts from the start of
+  the window.
 - `LoopDetector` and `RunBudget` were removed from `engagement_engine.py`: the agent already
   refuses repeated identical calls and has a step limit, so they were unused duplicates.
 

@@ -239,7 +239,8 @@ still edit `config.yaml` (scope and attack host), see
   Analytics API), or a JSON/NDJSON/CSV export from any other SIEM; `field_map` adapts other
   schemas. Connectors only read, and credentials stay in `.env`. Set it up under
   `integrations.siem` in `config.yaml`, then `oniops siem-check`. Also in the Intelligence view
-  (*Purple Team: Did the SIEM See It?*).
+  (*Purple Team: Did the SIEM See It?*). Tested live against Wazuh 4.14; the other connectors are
+  tested against recorded API responses only.
 - **Report-readiness gate** (new in 0.7.0) — `oniops triage-gate` (and the Reports view) checks each
   stored finding with seven yes/no questions before you report it: target inside your configured
   scope, reproducible, independently verified, real impact, not a duplicate, no raw secrets in the

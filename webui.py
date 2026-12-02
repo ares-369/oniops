@@ -1480,7 +1480,7 @@ def api_purple_run():
 
     from oniops.charts import render_purple_coverage_svg
     from oniops.purple_team import evaluate_purple_coverage, export_navigator_layer, tests_from_history
-    from oniops.siem import SIEMError, SIEMSettings, get_connector
+    from oniops.siem import SIEMError, SIEMSettings, fetch_for_tests, get_connector
 
     body = request.get_json(silent=True) or {}
     try:
@@ -1493,7 +1493,7 @@ def api_purple_run():
     tests = body.get("tests") if isinstance(body.get("tests"), list) else tests_from_history(DB_PATH, since, until)
     settings = SIEMSettings.from_config(cfg)
     try:
-        alerts = get_connector(settings).fetch_alerts(since, until)
+        alerts = fetch_for_tests(get_connector(settings), tests, since, until, window_minutes=window)
     except SIEMError as exc:
         return jsonify({"error": str(exc)}), 502
     cov = evaluate_purple_coverage(tests, alerts, window_minutes=window,

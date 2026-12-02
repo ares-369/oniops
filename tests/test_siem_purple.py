@@ -212,3 +212,41 @@ def test_purple_api_endpoints(cfg_path, tmp_path, monkeypatch):
     r = client.post("/api/purple/run", json={"hours": 24, "tests": [
         {"name": "ssh", "technique": "T1110", "target": "10.0.0.186"}]}).get_json()
     assert r["detected"] == 1 and "<svg" in r["coverage_svg"]
+
+
+def test_fetch_for_tests_filters_on_server(monkeypatch):
+    from oniops.siem import fetch_for_tests
+    bodies = []
+
+    def fake(method, url, **kw):
+        bodies.append(kw["json"])
+        return _Resp({"hits": {"hits": []}})
+
+    monkeypatch.setattr(siem.requests, "request", fake)
+    conn = get_connector(SIEMSettings.from_dict({"type": "wazuh", "url": "https://w:9200"}))
+    tests = [{"technique": "T1110.001", "target": "10.0.0.186",
+              "start": "2026-12-02T10:00:00Z", "end": "2026-12-02T10:01:00Z"}]
+    fetch_for_tests(conn, tests, T0 - timedelta(days=1), T0 + timedelta(days=1))
+    q = json.dumps(bodies[0])
+    assert '"prefix": {"rule.mitre.id": "T1110"}' in q
+    assert '"terms": {"agent.ip": ["10.0.0.186"]}' in q
+    rng = bodies[0]["query"]["bool"]["filter"][0]["range"]["timestamp"]
+    assert rng["gte"] == "2026-12-02T09:58:00Z" and rng["lte"] == "2026-12-02T10:16:00Z"
+    assert fetch_for_tests(conn, [], T0, T0) == []
+
+
+def test_unfiltered_fetch_only_asks_for_alerts_with_a_technique(monkeypatch):
+    bodies = []
+    monkeypatch.setattr(siem.requests, "request",
+                        lambda m, u, **kw: bodies.append(kw["json"]) or _Resp({"hits": {"hits": []}}))
+    get_connector(SIEMSettings.from_dict({"type": "wazuh", "url": "https://w:9200"})).fetch_alerts(T0, T0)
+    assert '"exists": {"field": "rule.mitre.id"}' in json.dumps(bodies[0])
+
+
+def test_file_connector_post_filters(tmp_path):
+    p = tmp_path / "a.ndjson"
+    other = {**WAZUH_DOC, "agent": {"name": "x", "ip": "10.0.0.9"}}
+    p.write_text(json.dumps(WAZUH_DOC) + "\n" + json.dumps(other) + "\n")
+    conn = get_connector(SIEMSettings.from_dict({"type": "file", "path": str(p)}))
+    got = conn.fetch_alerts(T0 - timedelta(hours=1), T0 + timedelta(hours=1), techniques=["T1110"], hosts=["10.0.0.186"])
+    assert len(got) == 1 and got[0]["host_ip"] == "10.0.0.186"
