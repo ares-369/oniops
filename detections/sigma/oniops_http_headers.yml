@@ -1,0 +1,26 @@
+title: OniOps deployment HTTP headers observed
+id: 7d2b1e60-5c3a-4a1e-9f2b-0a1b2c3d4e01
+status: experimental
+description: >
+  Detects HTTP traffic carrying OniOps-specific headers (X-ONIOPS-Role on
+  inbound API/UI requests, X-ONIOPS-Signature on outbound finding webhooks).
+  Identifies an OniOps deployment communicating on the network. High
+  confidence / product-specific; not an attack indicator by itself.
+references:
+  - https://github.com/ares-369/oniops
+author: ares-369
+date: 2026/12/02
+logsource:
+  category: proxy
+detection:
+  selection_role:
+    cs-header|contains: 'X-ONIOPS-Role'
+  selection_sig:
+    cs-header|contains: 'X-ONIOPS-Signature'
+  condition: 1 of selection_*
+falsepositives:
+  - Authorised OniOps assessments within your own estate
+level: medium
+tags:
+  - attack.reconnaissance
+  - attack.t1595

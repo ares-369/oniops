@@ -1,0 +1,22 @@
+title: OniOps finding-webhook User-Agent
+id: 7d2b1e60-5c3a-4a1e-9f2b-0a1b2c3d4e02
+status: experimental
+description: >
+  Detects the outbound User-Agent OniOps uses when posting signed findings to a
+  webhook sink (ONIOPS-Security-Webhook/<version>). Flags an OniOps instance
+  reporting results; useful for shadow-tooling discovery and asset inventory.
+references:
+  - https://github.com/ares-369/oniops
+author: ares-369
+date: 2026/12/02
+logsource:
+  category: proxy
+detection:
+  selection:
+    cs-user-agent|startswith: 'ONIOPS-Security-Webhook/'
+  condition: selection
+falsepositives:
+  - Your own OniOps alert integration
+level: low
+tags:
+  - attack.reconnaissance
