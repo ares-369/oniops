@@ -178,6 +178,9 @@ def cli_main(argv: list[str] | None = None) -> int:
     fl.add_argument("--fail-on", default="", choices=["", "LOW", "MEDIUM", "HIGH", "CRITICAL"],
                     help="Exit with code 1 if any returned finding meets or exceeds this severity")
 
+    mc = sub.add_parser("mcp", help="Expose read-only findings/graph/coverage/jobs over a Model Context Protocol (stdio) server")
+    mc.add_argument("--db", default="", help="Path to oniops.sqlite")
+
     rt = sub.add_parser("retest", help="Run zero-token deterministic PoC retest on stored findings")
     rt.add_argument("--id", type=int, default=0, help="Specific finding ID to retest")
     rt.add_argument("--all", action="store_true", help="Retest all stored findings (needed unless --id is given)")
@@ -462,6 +465,12 @@ def _dispatch(ns, parser) -> int:
             if any(_SEV_RANK.get(str(s.get("severity", "")).upper(), 0) >= threshold for s in res["sinks"]):
                 return 1
         return 0
+
+    if ns.cmd == "mcp":
+        from oniops.mcp_server import run_stdio
+        cfg = get_config()
+        db_path = ns.db or _default_db_path()
+        return run_stdio(str(db_path), list(cfg.scope.allowed_cidrs))
 
     if ns.cmd == "findings":
         db_path = ns.db or _default_db_path()

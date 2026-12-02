@@ -1,0 +1,87 @@
+"""Tests for the read-only MCP data helpers (phase 1C).
+
+The pure data helpers must not require the optional ``mcp`` package; only the
+server build does (guarded with importorskip).
+"""
+from __future__ import annotations
+
+import pytest
+
+from oniops import mcp_server as M
+from oniops.findings import FindingsLedger
+
+
+@pytest.fixture()
+def db(tmp_path):
+    path = str(tmp_path / "f.sqlite")
+    led = FindingsLedger(path)
+    led.upsert(target_ip="10.0.0.5", port=80, title="Open admin",
+               category="service_exposure", severity="HIGH", status="VERIFIED",
+               evidence="HTTP/1.1 200 OK", repro_cmd=[])
+    led.upsert(target_ip="10.0.0.5", port=443, title="Weak TLS",
+               category="service_exposure", severity="LOW", status="UNCONFIRMED",
+               evidence="tls1.0", repro_cmd=[])
+    led.upsert(target_ip="10.0.0.9", port=22, title="SSH banner",
+               category="service_exposure", severity="LOW", status="UNCONFIRMED",
+               evidence="OpenSSH", repro_cmd=[])
+    return path
+
+
+class TestListFindings:
+    def test_all(self, db):
+        assert len(M.list_findings_data(db)) == 3
+
+    def test_target_filter(self, db):
+        rows = M.list_findings_data(db, target="10.0.0.5")
+        assert {r["target_ip"] for r in rows} == {"10.0.0.5"}
+
+    def test_status_filter(self, db):
+        rows = M.list_findings_data(db, status="verified")
+        assert [r["title"] for r in rows] == ["Open admin"]
+
+    def test_limit_bounds(self, db):
+        assert len(M.list_findings_data(db, limit=0)) >= 1  # clamped to >=1
+
+
+class TestGetFinding:
+    def test_missing(self, db):
+        assert "error" in M.get_finding_data(db, 9999)
+
+    def test_present(self, db):
+        rows = M.list_findings_data(db, status="verified")
+        got = M.get_finding_data(db, rows[0]["id"])
+        assert got["title"] == "Open admin"
+
+
+class TestCoverage:
+    def test_rollup(self, db):
+        cov = M.coverage_data(db)
+        assert cov["total_findings"] == 3
+        assert cov["by_status"]["VERIFIED"] == 1
+        assert cov["by_status"]["UNCONFIRMED"] == 2
+        tgt = {t["target_ip"]: t for t in cov["targets"]}
+        assert tgt["10.0.0.5"]["has_verified"] is True
+        assert tgt["10.0.0.9"]["has_verified"] is False
+
+
+class TestAttackPathsDefensive:
+    def test_empty_db_does_not_crash(self, db):
+        out = M.attack_paths_data(db, ["10.0.0.0/24"])
+        assert "attack_paths" in out
+
+
+class TestJobs:
+    def test_empty(self, db):
+        assert M.list_jobs_data(db) == []
+
+
+class TestServerBuild:
+    def test_tools_registered(self, db):
+        pytest.importorskip("mcp")
+        import asyncio
+        srv = M.build_server(db, ["10.0.0.0/24"])
+        names = {t.name for t in asyncio.run(srv.list_tools())}
+        assert names == {
+            "oniops_list_findings", "oniops_get_finding", "oniops_attack_paths",
+            "oniops_coverage", "oniops_list_jobs",
+        }
