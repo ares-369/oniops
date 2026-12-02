@@ -181,6 +181,13 @@ def cli_main(argv: list[str] | None = None) -> int:
     mc = sub.add_parser("mcp", help="Expose read-only findings/graph/coverage/jobs over a Model Context Protocol (stdio) server")
     mc.add_argument("--db", default="", help="Path to oniops.sqlite")
 
+    pl = sub.add_parser("plan", help="Event-driven planner: decompose a goal into investigation intents and drive them to an evidence-backed conclusion")
+    pl.add_argument("--objective", required=True, help="Assessment goal")
+    pl.add_argument("--target", required=True, help="Primary in-scope target")
+    pl.add_argument("--max-intents", type=int, default=6, help="Max investigation intents")
+    pl.add_argument("--max-steps", type=int, default=6, help="Max worker steps per intent")
+    pl.add_argument("--auth-header", default="", help="Authenticated session header for grey-box testing")
+
     rt = sub.add_parser("retest", help="Run zero-token deterministic PoC retest on stored findings")
     rt.add_argument("--id", type=int, default=0, help="Specific finding ID to retest")
     rt.add_argument("--all", action="store_true", help="Retest all stored findings (needed unless --id is given)")
@@ -523,6 +530,30 @@ def _dispatch(ns, parser) -> int:
         except (FileNotFoundError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
+        return 0
+
+    if ns.cmd == "plan":
+        _ensure_checkout_importable()
+        try:
+            import webui
+        except ModuleNotFoundError as exc:
+            if exc.name != "webui":
+                raise
+            print(f"[OniOps] error: {_NEEDS_CHECKOUT}", file=sys.stderr)
+            return 2
+        from oniops.planner import run_plan
+        from oniops.providers import get_llm
+        try:
+            rt = webui.scope.resolve(ns.target)
+        except (ScopeViolation, ValueError, PermissionError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        res = run_plan(
+            ns.objective, rt.ip, llm=get_llm(), scope=webui.scope,
+            runner=webui.active_runner(), db_path=webui.DB_PATH,
+            emit=lambda ev, st, msg: print(f"[{ev}] {msg}", file=sys.stderr),
+            max_intents=ns.max_intents, max_worker_steps=ns.max_steps)
+        print(json.dumps(res, indent=2))
         return 0
 
     if ns.cmd == "assess":

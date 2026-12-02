@@ -55,8 +55,13 @@ class ExplorationStore:
                 detail TEXT NOT NULL DEFAULT '',
                 target_ip TEXT NOT NULL DEFAULT '',
                 finding_id INTEGER,
+                status TEXT NOT NULL DEFAULT '',
                 created TEXT NOT NULL
             )""")
+            cols = {r["name"] for r in
+                    con.execute("PRAGMA table_info(exploration_nodes)").fetchall()}
+            if "status" not in cols:
+                con.execute("ALTER TABLE exploration_nodes ADD COLUMN status TEXT NOT NULL DEFAULT ''")
             con.execute("""
             CREATE TABLE IF NOT EXISTS exploration_edges (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -85,7 +90,7 @@ class ExplorationStore:
 
     def add_node(self, kind: str, title: str, *, assessment: str = "",
                  detail: str = "", target_ip: str = "",
-                 finding_id: int | None = None) -> int:
+                 finding_id: int | None = None, status: str = "") -> int:
         """Add an exploration node. kind must be one of NODE_KINDS. detail is
         secret-redacted. Returns the new node id."""
         k = (kind or "").lower().strip()
@@ -94,11 +99,11 @@ class ExplorationStore:
         with self._conn() as con:
             cur = con.execute(
                 """INSERT INTO exploration_nodes
-                   (assessment, kind, title, detail, target_ip, finding_id, created)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   (assessment, kind, title, detail, target_ip, finding_id, status, created)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (assessment[:120], k, str(title)[:300], redact_secrets(detail)[:4000],
                  target_ip[:64], int(finding_id) if finding_id is not None else None,
-                 _now_iso()),
+                 str(status)[:20], _now_iso()),
             )
             con.commit()
             return int(cur.lastrowid)
@@ -141,6 +146,29 @@ class ExplorationStore:
         # Only return edges whose endpoints are in the returned node set.
         edges = [e for e in edges if e["src_id"] in ids and e["dst_id"] in ids] if assessment else edges
         return {"nodes": node_rows, "edges": edges}
+
+    def set_node_status(self, node_id: int, status: str) -> None:
+        with self._conn() as con:
+            con.execute("UPDATE exploration_nodes SET status=? WHERE id=?",
+                        (str(status)[:20], int(node_id)))
+            con.commit()
+
+    def open_intents(self, assessment: str = "") -> list[dict]:
+        """Open (not-yet-run) intent nodes in dependency (creation) order."""
+        with self._conn() as con:
+            if assessment:
+                rows = con.execute(
+                    "SELECT * FROM exploration_nodes WHERE kind='intent' AND "
+                    "status='open' AND assessment=? ORDER BY id", (assessment,)).fetchall()
+            else:
+                rows = con.execute(
+                    "SELECT * FROM exploration_nodes WHERE kind='intent' AND "
+                    "status='open' ORDER BY id").fetchall()
+        return [dict(r) for r in rows]
+
+    def next_open_intent(self, assessment: str = "") -> dict | None:
+        intents = self.open_intents(assessment)
+        return intents[0] if intents else None
 
     # --- worker traces -------------------------------------------------------
 
