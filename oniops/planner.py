@@ -208,6 +208,18 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
     else:
         goal_status = "reported"
 
+    graph = expl.get_graph(assessment)
+    try:
+        from .reasoning import detect_contradictions
+        hyps = [n for n in graph["nodes"] if n["kind"] == "hypothesis"]
+        contradictions = detect_contradictions(
+            FindingsLedger(db_path).list_findings(target_ip=target or ""), hyps)
+    except Exception:
+        contradictions = []
+    if contradictions:
+        emit("PLAN_CONTRADICTION", "warn",
+             f"{len(contradictions)} evidence contradiction(s) flagged for review")
+
     emit("PLAN_DONE", "ok", f"Plan finished: {goal_status} after {intents_run} intent(s)")
     return {
         "objective": objective,
@@ -217,5 +229,6 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
         "intents": results,
         "verified_findings": verified,
         "providers_used": providers_used,
-        "exploration": expl.get_graph(assessment),
+        "contradictions": contradictions,
+        "exploration": graph,
     }
