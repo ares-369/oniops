@@ -7,6 +7,17 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+### Added
+
+- **SIEM authentication like other tools use** — `integrations.siem.auth`: `api_key` (Elastic
+  `ApiKey`, OpenSearch 3.x API tokens, Splunk tokens; `api_key_header`/`api_key_prefix` for other
+  SIEMs), `oauth_client` (Sentinel app registration, token fetched and refreshed automatically),
+  `cert` (client certificate, e.g. for the Wazuh indexer), `basic` (dedicated read-only user) or
+  `none`. Secrets come from `.env` (`ONIOPS_SIEM_API_KEY`, `ONIOPS_SIEM_CLIENT_SECRET`,
+  `ONIOPS_SIEM_PASSWORD`). `siem-check` and the UI show the method and whether its credential is
+  present, never the value. Asking for an API key on Wazuh gives a clear error, since its indexer
+  has no API keys.
+
 ## [0.8.0-beta] — 2026-12-02
 
 PyPI version `0.8.0b1` (`0.8.0b0` belonged to a withdrawn pre-release and cannot be reused).

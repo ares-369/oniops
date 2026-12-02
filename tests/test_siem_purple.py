@@ -250,3 +250,84 @@ def test_file_connector_post_filters(tmp_path):
     conn = get_connector(SIEMSettings.from_dict({"type": "file", "path": str(p)}))
     got = conn.fetch_alerts(T0 - timedelta(hours=1), T0 + timedelta(hours=1), techniques=["T1110"], hosts=["10.0.0.186"])
     assert len(got) == 1 and got[0]["host_ip"] == "10.0.0.186"
+
+
+def _capture(monkeypatch):
+    seen = {}
+
+    def fake(method, url, **kw):
+        seen.update(kw)
+        return _Resp({"hits": {"hits": []}})
+
+    monkeypatch.setattr(siem.requests, "request", fake)
+    return seen
+
+
+def test_elastic_api_key_header(monkeypatch):
+    seen = _capture(monkeypatch)
+    monkeypatch.setenv("ONIOPS_SIEM_API_KEY", "aWQ6a2V5")
+    s = SIEMSettings.from_dict({"type": "elastic", "url": "https://es:9200"})
+    get_connector(s).fetch_alerts(T0, T0)
+    assert seen["headers"]["Authorization"] == "ApiKey aWQ6a2V5" and seen["auth"] is None
+    d = s.describe()
+    assert d["auth"] == "api_key" and d["credential_present"] is True and "aWQ6a2V5" not in json.dumps(d)
+
+
+def test_custom_api_key_header(monkeypatch):
+    seen = _capture(monkeypatch)
+    monkeypatch.setenv("MY_SIEM_KEY", "k1")
+    s = SIEMSettings.from_dict({"type": "opensearch", "url": "https://os:9200", "auth": "api_key",
+                                "api_key_env": "MY_SIEM_KEY", "api_key_header": "SEC", "api_key_prefix": ""})
+    get_connector(s).fetch_alerts(T0, T0)
+    assert seen["headers"]["SEC"] == "k1"
+
+
+def test_wazuh_has_no_api_keys(monkeypatch):
+    _capture(monkeypatch)
+    monkeypatch.setenv("ONIOPS_SIEM_API_KEY", "x")
+    with pytest.raises(SIEMError, match="no API keys"):
+        get_connector(SIEMSettings.from_dict({"type": "wazuh", "url": "https://w:9200"})).fetch_alerts(T0, T0)
+
+
+def test_client_certificate_auth(monkeypatch, tmp_path):
+    seen = _capture(monkeypatch)
+    monkeypatch.delenv("ONIOPS_SIEM_API_KEY", raising=False)
+    monkeypatch.delenv("ONIOPS_SIEM_TOKEN", raising=False)
+    (tmp_path / "c.pem").write_text("x")
+    s = SIEMSettings.from_dict({"type": "wazuh", "url": "https://w:9200", "cert_file": str(tmp_path / "c.pem"),
+                                "key_file": str(tmp_path / "k.pem")})
+    assert s.auth_method() == "cert" and s.describe()["credential_present"] is True
+    get_connector(s).fetch_alerts(T0, T0)
+    assert seen["cert"] == (str(tmp_path / "c.pem"), str(tmp_path / "k.pem")) and seen["auth"] is None
+
+
+def test_sentinel_app_registration(monkeypatch):
+    monkeypatch.delenv("ONIOPS_SIEM_API_KEY", raising=False)
+    monkeypatch.delenv("ONIOPS_SIEM_TOKEN", raising=False)
+    monkeypatch.setenv("ONIOPS_SIEM_CLIENT_SECRET", "sec")
+    posts = []
+
+    class TokResp:
+        status_code = 200
+        headers = {"Content-Type": "application/json"}
+
+        def json(self):
+            return {"access_token": "AT", "expires_in": 3600}
+
+    monkeypatch.setattr(siem.requests, "post", lambda url, **kw: posts.append((url, kw["data"])) or TokResp())
+    seen = {}
+    monkeypatch.setattr(siem.requests, "request", lambda m, u, **kw: seen.update(kw) or _Resp({"tables": []}))
+    conn = get_connector(SIEMSettings.from_dict({"type": "sentinel", "workspace_id": "ws", "tenant_id": "t1",
+                                                 "client_id": "c1"}))
+    conn.fetch_alerts(T0, T0)
+    conn.fetch_alerts(T0, T0)
+    assert len(posts) == 1 and "t1/oauth2/v2.0/token" in posts[0][0]
+    assert posts[0][1]["scope"] == "https://api.loganalytics.io/.default"
+    assert seen["headers"]["Authorization"] == "Bearer AT"
+
+
+def test_invalid_auth_value():
+    s = SIEMSettings.from_dict({"type": "elastic", "url": "https://es", "auth": "magic"})
+    assert s.describe()["auth"].startswith("invalid")
+    with pytest.raises(SIEMError, match="auth must be one of"):
+        get_connector(s).fetch_alerts(T0, T0)

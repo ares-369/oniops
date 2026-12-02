@@ -98,6 +98,16 @@ _FIELDS["file"]["techniques"] += ["technique", "mitre_id", "mitre"]
 _FIELDS["file"]["rule_id"] += ["rule"]
 _FIELDS["file"]["host"] += ["agent", "hostname"]
 
+# How each SIEM expects an API key / token (header, prefix). Wazuh's indexer is
+# OpenSearch 2.x, which has no API keys: use a client certificate or a read-only user.
+_API_KEY_STYLE = {
+    "elastic": ("Authorization", "ApiKey "),      # Elastic API key (base64 "id:api_key")
+    "opensearch": ("Authorization", "ApiKey "),   # OpenSearch 3.x API tokens
+    "splunk": ("Authorization", "Bearer "),       # Splunk authentication token
+    "sentinel": ("Authorization", "Bearer "),     # Azure access token (prefer app registration)
+}
+AUTH_METHODS = ("api_key", "oauth_client", "cert", "basic", "none")
+
 _TYPE_SCHEMA = {"wazuh": "wazuh", "opensearch": "ecs", "elastic": "ecs", "splunk": "splunk",
                 "sentinel": "sentinel", "file": "file"}
 _DEFAULT_INDEX = {"wazuh": "wazuh-alerts-*", "opensearch": "*", "elastic": ".alerts-security.alerts-*",
@@ -114,9 +124,18 @@ class SIEMSettings:
     type: str = ""
     url: str = ""
     index: str = ""
+    auth: str = ""                       # api_key | oauth_client | cert | basic | none ("" = pick from what is set)
+    api_key_env: str = "ONIOPS_SIEM_API_KEY"
+    api_key_header: str = ""             # default per SIEM type (see _API_KEY_STYLE)
+    api_key_prefix: str | None = None
+    tenant_id: str = ""                  # sentinel app registration (OAuth client credentials)
+    client_id: str = ""
+    client_secret_env: str = "ONIOPS_SIEM_CLIENT_SECRET"
+    cert_file: str = ""                  # client certificate (mutual TLS), e.g. a Wazuh indexer client cert
+    key_file: str = ""
     username: str = ""
     password_env: str = "ONIOPS_SIEM_PASSWORD"
-    token_env: str = "ONIOPS_SIEM_TOKEN"
+    token_env: str = "ONIOPS_SIEM_TOKEN"  # older name for the api_key secret; still read
     workspace_id: str = ""
     path: str = ""
     query: str = ""
@@ -137,6 +156,15 @@ class SIEMSettings:
             type=str(raw.get("type") or "").strip().lower(),
             url=str(raw.get("url") or "").strip().rstrip("/"),
             index=str(raw.get("index") or "").strip(),
+            auth=str(raw.get("auth") or "").strip().lower(),
+            api_key_env=str(raw.get("api_key_env") or "ONIOPS_SIEM_API_KEY"),
+            api_key_header=str(raw.get("api_key_header") or "").strip(),
+            api_key_prefix=(None if raw.get("api_key_prefix") is None else str(raw.get("api_key_prefix"))),
+            tenant_id=str(raw.get("tenant_id") or "").strip(),
+            client_id=str(raw.get("client_id") or "").strip(),
+            client_secret_env=str(raw.get("client_secret_env") or "ONIOPS_SIEM_CLIENT_SECRET"),
+            cert_file=str(raw.get("cert_file") or "").strip(),
+            key_file=str(raw.get("key_file") or "").strip(),
             username=str(raw.get("username") or "").strip(),
             password_env=str(raw.get("password_env") or "ONIOPS_SIEM_PASSWORD"),
             token_env=str(raw.get("token_env") or "ONIOPS_SIEM_TOKEN"),
@@ -156,6 +184,25 @@ class SIEMSettings:
     def configured(self) -> bool:
         return self.type in _TYPE_SCHEMA
 
+    def api_key(self) -> str:
+        return os.getenv(self.api_key_env, "") or os.getenv(self.token_env, "")
+
+    def auth_method(self) -> str:
+        """The auth method in use: the configured one, or the first one whose settings are present."""
+        if self.auth:
+            if self.auth not in AUTH_METHODS:
+                raise SIEMError(f"integrations.siem.auth must be one of {', '.join(AUTH_METHODS)}")
+            return self.auth
+        if self.api_key():
+            return "api_key"
+        if self.tenant_id and self.client_id:
+            return "oauth_client"
+        if self.cert_file:
+            return "cert"
+        if self.username:
+            return "basic"
+        return "none"
+
     def describe(self) -> dict[str, Any]:
         """Settings safe to show in the UI (no secrets, no credential values)."""
         return {
@@ -164,10 +211,29 @@ class SIEMSettings:
             "url": self.url,
             "index": self.index or _DEFAULT_INDEX.get(self.type, ""),
             "path": self.path,
-            "auth": ("token" if os.getenv(self.token_env) else
-                     "basic" if self.username and os.getenv(self.password_env) else "none"),
+            "auth": self._safe_auth(),
+            "credential_present": self._credential_present(),
             "verify_tls": bool(self.verify_tls),
         }
+
+
+    def _safe_auth(self) -> str:
+        try:
+            return self.auth_method()
+        except SIEMError:
+            return f"invalid ({self.auth})"
+
+    def _credential_present(self) -> bool:
+        m = self._safe_auth()
+        if m == "api_key":
+            return bool(self.api_key())
+        if m == "oauth_client":
+            return bool(os.getenv(self.client_secret_env))
+        if m == "cert":
+            return bool(self.cert_file and Path(self.cert_file).expanduser().exists())
+        if m == "basic":
+            return bool(self.username and os.getenv(self.password_env))
+        return m == "none"
 
 
 # ── helpers ──────────────────────────────────────────────────────────────
@@ -283,13 +349,60 @@ class SIEMConnector:
         self.s = settings
         self.schema = _TYPE_SCHEMA.get(settings.type, "file")
 
-    def _auth_headers(self) -> tuple[dict[str, str], tuple[str, str] | None]:
-        tok = os.getenv(self.s.token_env, "")
-        if tok:
-            return {"Authorization": f"Bearer {tok}"}, None
-        if self.s.username:
-            return {}, (self.s.username, os.getenv(self.s.password_env, ""))
-        return {}, None
+    _oauth_token: str = ""
+    _oauth_expiry: float = 0.0
+
+    def _auth(self) -> tuple[dict[str, str], tuple[str, str] | None, tuple[str, str] | str | None]:
+        """(headers, basic-auth tuple, client cert) for the configured auth method."""
+        m = self.s.auth_method()
+        if m == "api_key":
+            key = self.s.api_key()
+            if not key:
+                raise SIEMError(f"{self.s.type}: auth is api_key but {self.s.api_key_env} is empty in .env")
+            if self.s.type == "wazuh" and not self.s.api_key_header:
+                raise SIEMError("wazuh: the Wazuh indexer (OpenSearch 2.x) has no API keys. Use auth: cert "
+                                "(a client certificate) or auth: basic with a read-only user.")
+            header, prefix = _API_KEY_STYLE.get(self.s.type, ("Authorization", "ApiKey "))
+            header = self.s.api_key_header or header
+            prefix = prefix if self.s.api_key_prefix is None else self.s.api_key_prefix
+            return {header: f"{prefix}{key}"}, None, None
+        if m == "oauth_client":
+            return {"Authorization": f"Bearer {self._client_credentials_token()}"}, None, None
+        if m == "cert":
+            if not self.s.cert_file:
+                raise SIEMError(f"{self.s.type}: auth is cert but cert_file is not set")
+            cert = (str(Path(self.s.cert_file).expanduser()), str(Path(self.s.key_file).expanduser())) \
+                if self.s.key_file else str(Path(self.s.cert_file).expanduser())
+            return {}, None, cert
+        if m == "basic":
+            if not self.s.username:
+                raise SIEMError(f"{self.s.type}: auth is basic but username is not set")
+            return {}, (self.s.username, os.getenv(self.s.password_env, "")), None
+        return {}, None, None
+
+    def _client_credentials_token(self) -> str:
+        """OAuth 2.0 client-credentials token for an Azure app registration (Sentinel)."""
+        import time
+        if self._oauth_token and time.time() < self._oauth_expiry - 60:
+            return self._oauth_token
+        secret = os.getenv(self.s.client_secret_env, "")
+        if not (self.s.tenant_id and self.s.client_id and secret):
+            raise SIEMError(f"{self.s.type}: oauth_client needs tenant_id, client_id and {self.s.client_secret_env}")
+        try:
+            resp = requests.post(
+                f"https://login.microsoftonline.com/{self.s.tenant_id}/oauth2/v2.0/token",
+                data={"grant_type": "client_credentials", "client_id": self.s.client_id,
+                      "client_secret": secret, "scope": "https://api.loganalytics.io/.default"},
+                timeout=self.s.timeout)
+        except requests.RequestException as exc:
+            raise SIEMError(f"{self.s.type}: cannot reach the Microsoft identity platform: {type(exc).__name__}") from exc
+        data = resp.json() if resp.headers.get("Content-Type", "").startswith("application/json") else {}
+        if resp.status_code >= 400 or not data.get("access_token"):
+            raise SIEMError(f"{self.s.type}: token request failed: HTTP {resp.status_code} "
+                            f"{str(data.get('error_description') or data.get('error') or '')[:200]}")
+        self._oauth_token = str(data["access_token"])
+        self._oauth_expiry = time.time() + float(data.get("expires_in") or 3600)
+        return self._oauth_token
 
     def _verify(self) -> Any:
         v = self.s.verify_tls
@@ -298,15 +411,16 @@ class SIEMConnector:
         return v
 
     def _http(self, method: str, url: str, **kw: Any) -> requests.Response:
-        headers, auth = self._auth_headers()
+        headers, auth, cert = self._auth()
         headers.update(kw.pop("headers", {}))
         try:
             with warnings.catch_warnings():
                 # verify_tls: false is the operator's explicit choice (self-signed SIEM certs);
                 # describe() reports it, so don't repeat a warning on every page.
                 warnings.simplefilter("ignore")
-                resp = requests.request(method, url, headers=headers, auth=auth, timeout=self.s.timeout,
-                                        verify=self._verify(), allow_redirects=False, **kw)
+                resp = requests.request(method, url, headers=headers, auth=auth, cert=cert,
+                                        timeout=self.s.timeout, verify=self._verify(),
+                                        allow_redirects=False, **kw)
         except requests.RequestException as exc:
             raise SIEMError(f"{self.s.type}: cannot reach {url.split('?')[0]}: {type(exc).__name__}") from exc
         if resp.status_code >= 400:
@@ -441,9 +555,9 @@ class SentinelConnector(SIEMConnector):
                      hosts: list[str] | None = None) -> list[dict[str, Any]]:
         if not self.s.workspace_id:
             raise SIEMError("sentinel: integrations.siem.workspace_id is not set")
-        if not os.getenv(self.s.token_env):
-            raise SIEMError(f"sentinel: put a Log Analytics bearer token in {self.s.token_env} "
-                            "(e.g. az account get-access-token --resource https://api.loganalytics.io)")
+        if self.s.auth_method() not in ("oauth_client", "api_key"):
+            raise SIEMError("sentinel: set tenant_id, client_id and ONIOPS_SIEM_CLIENT_SECRET (an app registration "
+                            "with Log Analytics Reader), or put a bearer token in ONIOPS_SIEM_API_KEY")
         table = self.s.index or _DEFAULT_INDEX["sentinel"]
         kql = self.s.query or f"{table} | sort by TimeGenerated asc | take {self.s.max_alerts}"
         url = (self.s.url or "https://api.loganalytics.io") + f"/v1/workspaces/{self.s.workspace_id}/query"

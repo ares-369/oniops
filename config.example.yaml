@@ -157,22 +157,36 @@ llm:
 # ---------------------------------------------------------------------
 integrations:
   # SIEM used by purple-team checks (oniops purple-report, Intelligence view).
-  # Read-only: OniOps only searches alerts. Secrets go in .env, never here.
+  # Read-only: OniOps only searches alerts. Give it its own credential with read access to
+  # alerts only. Secrets go in .env, never in this file.
   #   type: wazuh | elastic | opensearch | splunk | sentinel | file
-  #   wazuh:      url: https://wazuh-indexer:9200   (index wazuh-alerts-*)
-  #   elastic:    url: https://es:9200              (index .alerts-security.alerts-*)
-  #   splunk:     url: https://splunk:8089          (index notable; or query: "search ...")
-  #   sentinel:   workspace_id: <Log Analytics workspace>, token in ONIOPS_SIEM_TOKEN
-  #   file:       path: ./alerts.ndjson             (JSON / NDJSON / CSV export from any SIEM)
+  #   auth: api_key | oauth_client | cert | basic | none   ("" = use whichever is set below)
+  #
+  #   elastic     url: https://es:9200       auth: api_key  -> ONIOPS_SIEM_API_KEY = encoded API key
+  #               (Kibana > Stack Management > API keys, read on .alerts-security.alerts-*)
+  #   opensearch  url: https://os:9200       auth: api_key (OpenSearch 3.x API tokens) or cert / basic
+  #   splunk      url: https://splunk:8089   auth: api_key  -> ONIOPS_SIEM_API_KEY = Splunk auth token
+  #               (Settings > Tokens; a role that can search the notable index)
+  #   sentinel    workspace_id: <id>         auth: oauth_client with tenant_id + client_id
+  #               -> ONIOPS_SIEM_CLIENT_SECRET (app registration with Log Analytics Reader)
+  #   wazuh       url: https://indexer:9200  the Wazuh indexer has NO API keys: use auth: cert
+  #               (cert_file + key_file, a client certificate) or auth: basic with a dedicated
+  #               read-only user (password in ONIOPS_SIEM_PASSWORD)
+  #   file        path: ./alerts.ndjson      JSON / NDJSON / CSV export from any SIEM
+  # Another SIEM's key header: api_key_header: "SEC", api_key_prefix: "" (e.g. QRadar).
   # field_map overrides field names, e.g. {techniques: "threat.technique.id", host: "host.name"}
   siem:
     type: ""
     url: ""
     index: ""
-    username: ""                 # password in .env as ONIOPS_SIEM_PASSWORD
-    password_env: ONIOPS_SIEM_PASSWORD
-    token_env: ONIOPS_SIEM_TOKEN # bearer token instead of username/password
-    verify_tls: true             # or a CA bundle path
+    auth: ""
+    api_key_env: ONIOPS_SIEM_API_KEY
+    # tenant_id: ""              # sentinel app registration
+    # client_id: ""
+    # cert_file: ""              # client certificate (mutual TLS)
+    # key_file: ""
+    # username: ""               # basic auth; password in ONIOPS_SIEM_PASSWORD
+    verify_tls: true             # or the path of the SIEM's CA certificate
     max_alerts: 2000
   misp:
     enabled: false

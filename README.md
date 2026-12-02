@@ -237,7 +237,11 @@ still edit `config.yaml` (scope and attack host), see
   alert took, and writes an ATT&CK Navigator layer. Connectors: **Wazuh** indexer, **Elasticsearch /
   Elastic Security**, **OpenSearch**, **Splunk** (REST export), **Microsoft Sentinel** (Log
   Analytics API), or a JSON/NDJSON/CSV export from any other SIEM; `field_map` adapts other
-  schemas. Connectors only read, and credentials stay in `.env`. Set it up under
+  schemas. Connectors only read. Each SIEM is reached the way it expects a tool to connect: an
+  **API key** for Elastic, OpenSearch 3.x and Splunk (custom key headers for others), an **app
+  registration** (OAuth client credentials) for Sentinel, and a **client certificate** or a
+  dedicated **read-only user** for Wazuh, whose indexer has no API keys. Keys and secrets live in
+  `.env`; the UI only shows which method is in use. Set it up under
   `integrations.siem` in `config.yaml`, then `oniops siem-check`. Also in the Intelligence view
   (*Purple Team: Did the SIEM See It?*). Tested live against Wazuh 4.14; the other connectors are
   tested against recorded API responses only.
