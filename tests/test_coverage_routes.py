@@ -47,3 +47,8 @@ def test_coverage_and_exploration_routes(cfg_path, tmp_path, monkeypatch):
     tr = client.get("/api/traffic?assessment=A1")
     assert tr.status_code == 200
     assert len(tr.get_json()["captures"]) == 1
+
+    html = client.get("/").get_data(as_text=True)
+    assert 'data-view="coverage"' in html
+    assert 'id="view-coverage"' in html
+    assert "loadIntel" in html

@@ -920,6 +920,9 @@
         <button class="nav-item" data-view="graph" title="Attack Surface Graph">
           <span class="nav-item-left"><i class="mdi mdi-graph-outline"></i><span class="nav-label">Graph</span></span>
         </button>
+        <button class="nav-item" data-view="coverage" title="Coverage, Exploration &amp; Evidence">
+          <span class="nav-item-left"><i class="mdi mdi-chart-bar"></i><span class="nav-label">Intelligence</span></span>
+        </button>
         <button class="nav-item" data-view="arsenal" title="Attack Host Tools &amp; Installer">
           <span class="nav-item-left"><i class="mdi mdi-package-variant-closed"></i><span class="nav-label">Tools</span></span>
           <span class="nav-badge" id="navArsenalBadge"></span>
@@ -1240,6 +1243,27 @@
             No multi-stage attack paths correlated yet.
           </div>
         </div>
+      </section>
+
+      <!-- VIEW: ASSESSMENT INTELLIGENCE (coverage, exploration lineage, evidence) -->
+      <section class="view-section" id="view-coverage">
+        <div class="page-header">
+          <div>
+            <div class="page-title"><i class="mdi mdi-chart-bar" style="color: var(--primary);"></i> Assessment Intelligence</div>
+            <div class="page-subtitle">Coverage, investigation lineage and captured HTTP evidence for this assessment.</div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <span class="badge badge-neutral" id="covStats">&mdash;</span>
+            <button class="btn" onclick="loadIntel()"><i class="mdi mdi-refresh"></i> Refresh</button>
+          </div>
+        </div>
+        <div class="set-grid" style="grid-template-columns: 1fr 1fr; margin-bottom:16px;">
+          <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-shield-check-outline"></i> Findings by Status</div></div><div class="panel-body"><div id="covStatus" style="color:var(--text-muted);">&mdash;</div></div></div>
+          <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-alert-outline"></i> Findings by Severity</div></div><div class="panel-body"><div id="covSeverity" style="color:var(--text-muted);">&mdash;</div></div></div>
+        </div>
+        <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-crosshairs-gps"></i> Coverage by Target</div><span style="color:var(--text-dim);font-size:11px;">verified = independently proven</span></div><div class="panel-body" id="covTargets" style="color:var(--text-muted);">&mdash;</div></div>
+        <div class="panel" style="margin-top:16px;"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-graph-outline"></i> Exploration Lineage</div><span class="badge badge-neutral" id="explStats">&mdash;</span></div><div class="panel-body" id="explList" style="color:var(--text-muted);">&mdash;</div></div>
+        <div class="panel" style="margin-top:16px;"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-compare-horizontal"></i> Captured HTTP Evidence</div><span class="badge badge-neutral" id="trafStats">&mdash;</span></div><div class="panel-body" id="trafList" style="color:var(--text-muted);">&mdash;</div></div>
       </section>
 
       <!-- VIEW 4: KALI ARSENAL & TOOL INSTALLER -->
@@ -1631,6 +1655,7 @@
       document.querySelector('.app-main').scrollTop = 0;
       if (location.hash.slice(1) !== viewName) location.hash = viewName;
       if (viewName === 'graph') loadGraph();
+      if (viewName === 'coverage') loadIntel();
       if (viewName === 'reports') loadScansHistory();
       if (viewName === 'arsenal') loadKaliTools();
       if (viewName === 'settings') loadSettings();
@@ -1816,6 +1841,46 @@
       }).join('') || (TARGETS_CACHE.length
         ? emptyState('mdi-filter-remove-outline', 'No targets match that filter', 'Try a different hostname, IP or role.', 'Clear filter', "document.getElementById('targetFilterInput').value=''; renderTargetMatrix()")
         : emptyState('mdi-lan-pending', 'No targets yet', 'Discovery finds live hosts inside your authorized scope. Nothing outside the scope is touched.', 'Discover hosts in scope', 'discoverHosts(this)'));
+    }
+
+    function _intelEmpty(m) { return `<div style="color:var(--text-muted); padding:16px;">${m}</div>`; }
+    function _intelErr(e) { return `<div style="color:var(--danger); padding:16px;">Error: ${e}</div>`; }
+    async function loadIntel() {
+      try {
+        const c = await fetch('/api/coverage').then(r => r.json());
+        const vt = (c.targets || []).filter(t => t.has_verified).length;
+        document.getElementById('covStats').textContent = `${c.total_findings || 0} findings · ${vt} verified target(s)`;
+        const sevColor = {CRITICAL:'#ef4444', HIGH:'var(--crit)', MEDIUM:'#f59e0b', LOW:'#22c55e', UNKNOWN:'#64748b'};
+        const stItems = Object.entries(c.by_status || {}).map(([k,v]) => ({label:k, value:v, color: k==='VERIFIED' ? '#22c55e' : (k==='UNCONFIRMED' ? '#64748b' : '#f59e0b')}));
+        document.getElementById('covStatus').innerHTML = stItems.length ? _hbar(stItems, 110) : _intelEmpty('No findings yet.');
+        const svItems = Object.entries(c.by_severity || {}).map(([k,v]) => ({label:k, value:v, color: sevColor[k] || '#64748b'}));
+        document.getElementById('covSeverity').innerHTML = svItems.length ? _hbar(svItems, 110) : _intelEmpty('No findings yet.');
+        const rows = (c.targets || []).map(t => `<tr><td style="font-family:monospace">${escH(t.target_ip)}</td><td>${t.findings}</td><td>${t.verified}</td><td>${t.has_verified ? '<span style="color:#22c55e">yes</span>' : '<span style="color:var(--text-dim)">no</span>'}</td></tr>`).join('');
+        document.getElementById('covTargets').innerHTML = rows ? `<div class="table-wrap"><table><thead><tr><th>Target</th><th>Findings</th><th>Verified</th><th>Covered</th></tr></thead><tbody>${rows}</tbody></table></div>` : _intelEmpty('No assessment coverage yet.');
+      } catch (e) { document.getElementById('covTargets').innerHTML = _intelErr(e); }
+
+      try {
+        const g = await fetch('/api/exploration').then(r => r.json());
+        const nodes = g.nodes || [], edges = g.edges || [];
+        document.getElementById('explStats').textContent = `${nodes.length} node(s) · ${edges.length} edge(s)`;
+        const byKind = {}; nodes.forEach(n => { (byKind[n.kind] = byKind[n.kind] || []).push(n); });
+        let html = '';
+        ['goal','intent','hypothesis','fact','finding','hint'].forEach(k => {
+          const arr = byKind[k] || []; if (!arr.length) return;
+          html += `<div style="margin:10px 0;"><div style="font-size:11px; color:var(--text-muted); text-transform:uppercase; letter-spacing:.04em; margin-bottom:4px;">${k} (${arr.length})</div>`;
+          html += arr.map(n => `<div style="padding:3px 0; font-size:12.5px;">${escH(n.title)}${n.target_ip ? ` <span style="color:var(--text-dim); font-family:monospace">${escH(n.target_ip)}</span>` : ''}${n.status ? ` <span class="badge badge-neutral">${escH(n.status)}</span>` : ''}</div>`).join('');
+          html += '</div>';
+        });
+        document.getElementById('explList').innerHTML = html || _intelEmpty('No investigations recorded yet. Run the Agent or `oniops plan`.');
+      } catch (e) { document.getElementById('explList').innerHTML = _intelErr(e); }
+
+      try {
+        const t = await fetch('/api/traffic').then(r => r.json());
+        const caps = t.captures || [];
+        document.getElementById('trafStats').textContent = `${caps.length} captured exchange(s)`;
+        const rows = caps.map(c => `<tr><td>${escH(c.method)}</td><td style="max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:monospace" title="${escH(c.url)}">${escH(c.url)}</td><td>${c.status || '&mdash;'}</td><td style="font-family:monospace">${escH(c.target_ip)}</td><td>${c.finding_id ? ('#' + c.finding_id) : '&mdash;'}</td><td style="font-family:monospace; color:var(--text-dim)" title="${escH(c.sha256)}">${escH(String(c.sha256 || '').slice(0,10))}</td></tr>`).join('');
+        document.getElementById('trafList').innerHTML = rows ? `<div class="table-wrap"><table><thead><tr><th>Method</th><th>URL</th><th>Status</th><th>Target</th><th>Finding</th><th>Evidence</th></tr></thead><tbody>${rows}</tbody></table></div>` : _intelEmpty('No captured HTTP evidence yet.');
+      } catch (e) { document.getElementById('trafList').innerHTML = _intelErr(e); }
     }
 
     function loadGraph() {
