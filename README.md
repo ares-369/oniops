@@ -102,12 +102,13 @@ still edit `config.yaml` (scope and attack host), see
   collapse the access-control differential into anonymous requests. Credentials live only in config or
   the environment (`${ENV_VAR}`) and never reach findings, logs or reports. See
   [docs/target-auth.md](docs/target-auth.md).
-- **41 Kali Arsenal Tools + 12 Bounded ReAct Agent Tools** — manages and executes a
+- **41 Kali Arsenal Tools + 13 Bounded ReAct Agent Tools** — manages and executes a
   full catalog of **41 offensive tools** across YAML Playbooks, scan profiles, and the
   Arsenal UI, while restricting the optional AI agent loop to a curated subset of
   **12 deterministic tools** (`nmap`, `whatweb`, `httpx`, `nuclei`,
   `ffuf`, `nikto`, `wafw00f`, `sslscan`, `openapi_probe`, `report_finding`,
-  `enum4linux`, `searchsploit`) so smaller local models have fewer ways to go wrong. Independently
+  `enum4linux`, `searchsploit`) plus `search_traces`, which reads other workers' earlier
+  observations instead of touching a target, so smaller local models have fewer ways to go wrong. Independently
   checks agent-submitted findings against live HTTP indicators before persisting to
   the ledger, condenses noisy tool output, wraps target responses in
   `<untrusted_tool_output>` delimiters, and syncs discovered ports with the
@@ -122,6 +123,39 @@ still edit `config.yaml` (scope and attack host), see
 - **Correlated Attack Paths & Blast Radius** — correlates open services,
   verified findings, and high-value internal ports into multi-stage attack paths
   with a `0–100` Blast Radius score.
+- **Investigation planner** (new in 0.5.0) — `oniops plan` or the Investigation Planner panel splits a
+  goal into investigation intents, runs an agent worker for each, and decides what to look at next
+  from the evidence that comes back. The intents are stored, so the plan is not rebuilt on every
+  step. A goal counts as proven only when the ledger holds an independently verified finding; the
+  model saying it is done is not enough. Successive intents can rotate across your configured LLM
+  providers, with one retry on the default provider if one fails.
+- **Exploration graph and shared worker memory** (new in 0.5.0) — next to the attack-surface graph,
+  OniOps records what it investigated: goal, intent, fact, hypothesis, finding and hint nodes,
+  linked to the hosts and ledger findings they concern. Every agent step is stored as a trace, and
+  a worker can search other workers' traces so it does not repeat their work. Traces and hypotheses
+  are kept apart from verified findings.
+- **HTTP evidence capture and replay** (new in 0.5.0) — the requests OniOps itself sends to validate a
+  finding are stored as redacted, SHA-256-hashed exchanges linked to that finding. From the
+  Intelligence view you can replay a captured GET/HEAD request against the same in-scope target to
+  check it again; other methods are never replayed. This records OniOps' own traffic; it is not an
+  intercepting proxy for a browser.
+- **Proof score per finding** (new in 0.5.0) — besides the fix-first priority score, each finding gets
+  a `0–100` proof score based on how well it is evidenced: verification status, confidence, a
+  replayable command, an evidence hash and linked HTTP captures.
+- **Adaptive noise governor** (new in 0.5.0) — watches 429/503 responses, timeouts and WAF blocks per
+  target and slows the agent and planner down, or pauses them, when a target looks strained. It
+  only ever slows a run and stays below your configured rate limit.
+- **Interception and approval log** (new in 0.5.0) — actions are classified by risk (read-only, state
+  changing, destructive) and each decision is recorded with a hash. Replays are logged as
+  auto-approved; refused non-idempotent replays are logged as denied. It sits alongside the scope
+  guard and the usage terms; it does not replace them.
+- **Read-only MCP server** (new in 0.5.0) — `oniops mcp` exposes findings, the graphs, coverage,
+  jobs, traces, HTTP captures and approval decisions to an MCP client such as Claude Desktop or
+  Claude Code. It has no tools that scan or change anything. Install with `pip install 'oniops[mcp]'`.
+- **Detection pack for defenders** (new in 0.5.0) — [`detections/`](detections/README.md) ships Sigma
+  and Suricata rules, an ATT&CK Navigator layer and an indicator list for spotting an OniOps
+  assessment on a network you defend. The header and webhook rules are specific to OniOps; the
+  scanner-flag rules are heuristics that also match a person running the same tools.
 - **Offline-first CVE, Exploit-DB & EPSS intelligence** — maps detected service
   banners to local Exploit-DB (`searchsploit`) advisories on your attack host
   with zero external dependencies, plus optional online NVD CVE/CVSS and **FIRST
@@ -171,20 +205,25 @@ flowchart LR
     subgraph Ctrl["OniOps controller (one Python process)"]
         Auth["Login + roles<br/>none / basic / local / OIDC / proxy"]
         Guard["Scope guard + rate limit<br/>allowed CIDRs, DNS check,<br/>destructive-command block"]
-        Agent["Optional AI agent<br/>12 tools, tool output quarantined"]
-        Ledger[("SQLite ledger<br/>findings, proof, SHA-256 hashes")]
+        Plan["Optional planner<br/>goal to intents to workers"]
+        Agent["Optional AI agent<br/>13 tools, tool output quarantined"]
+        Gov["Noise governor<br/>slows or pauses on 429/503/WAF"]
+        Ledger[("SQLite ledger<br/>findings, proof, SHA-256 hashes,<br/>exploration graph, traces,<br/>HTTP evidence, approvals")]
         Reports["Reports<br/>md / html / pdf / sarif / json"]
         WB["White-box source scan<br/>CI gate (--fail-on)"]
     end
 
-    Agent -->|"tool calls"| Guard
+    Plan -->|"one worker per intent"| Agent
+    Agent -->|"tool calls"| Gov
+    Gov --> Guard
     Guard -->|"SSH, argv only"| Host["Attack host(s)<br/>Kali or tooled Linux<br/>optional disposable Docker worker"]
     Host -->|"nmap, nuclei, ffuf, curl<br/>OpenAPI BOLA/BFLA probes"| Target["In-scope targets"]
     Ctrl -->|"optional Playwright crawl<br/>(scope-checked)"| Target
     Ctrl -->|"AI/LLM probes over HTTP<br/>(rate-limited, not CIDR-checked)"| AITarget["LLM endpoint<br/>under test"]
     Ctrl -->|"reports, optional agent"| LLM["Your LLM<br/>Ollama / Claude / Gemini /<br/>OpenAI-compatible"]
     Ctrl -.->|"optional, read-only"| Ext["AWS APIs (boto3)<br/>NVD + EPSS lookups"]
-    Ledger -->|"retest: replay stored command,<br/>no LLM"| Guard
+    Ledger -->|"retest / replay stored request,<br/>no LLM"| Guard
+    MCP["MCP client<br/>Claude Desktop / Code"] -.->|"read-only queries"| Ledger
 ```
 
 Everything that touches a target, including retests and the agent's tool calls, goes through the
@@ -462,6 +501,10 @@ Traefik/NPM). See the Authentication section of `config.example.yaml`.
 - **Recon Workbench** — run an assessment (fast recon, deep service, web-TLS,
   **WAPT**, or the autonomous PTT) against an in-scope IP/domain.
 - **AI Agent** — give an objective; OniOps plans and runs scoped tools to a report.
+- **Investigation Planner** (Agent page) — give a goal; OniOps splits it into intents, runs a
+  worker per intent and stops when a finding is verified or the intent budget is spent.
+- **Intelligence** — coverage per target, the exploration graph, captured HTTP evidence (with
+  replay) and the approval log for the current data.
 - **Target Matrix / Attack Graph** — discover hosts (explicit, guarded) and see
   the surface; click a host to assess it.
 - **Tooling Arsenal** — see/install tools on the attack host.
@@ -501,6 +544,12 @@ python -m oniops whitebox ./src --fail-on HIGH --sarif results.sarif
 
 # Run a scoped assessment from the CLI
 python -m oniops assess 192.168.1.50 --profile web_app_pt
+
+# Let the planner drive a goal to an evidence-backed conclusion
+python -m oniops plan --objective "Check access control on the API" --target 192.168.1.50
+
+# Read-only MCP server over stdio for an MCP client (needs: pip install 'oniops[mcp]')
+python -m oniops mcp
 
 # Zero-token deterministic SSH PoC retest (single finding or batch)
 python -m oniops retest --all --target 192.168.1.50
@@ -544,7 +593,7 @@ tools below already does what you need, it is probably the better choice today.
 
 | If you mainly need… | Well-established options | Where OniOps is different |
 | --- | --- | --- |
-| An AI-driven pentest agent | [PentAGI](https://github.com/vxcontrol/pentagi), [Strix](https://github.com/usestrix/strix) | Its agent is deliberately limited to 12 tools; most work runs as fixed playbooks |
+| An AI-driven pentest agent | [PentAGI](https://github.com/vxcontrol/pentagi), [Strix](https://github.com/usestrix/strix) | Its agent is deliberately limited to 12 scan tools plus a trace search; most work runs as fixed playbooks |
 | LLM red-teaming | [garak](https://github.com/NVIDIA/garak), [promptfoo](https://github.com/promptfoo/promptfoo), [PyRIT](https://github.com/Azure/PyRIT) | Far fewer probes; they sit in the same ledger as network/web findings |
 | Web/network scanning | [Nuclei](https://github.com/projectdiscovery/nuclei), [OWASP ZAP](https://www.zaproxy.org) | OniOps runs tools like Nuclei; it does not replace them |
 | Cloud posture | [Prowler](https://github.com/prowler-cloud/prowler), [ScoutSuite](https://github.com/nccgroup/ScoutSuite) | Only a handful of read-only AWS checks |
@@ -570,6 +619,12 @@ tools below already does what you need, it is probably the better choice today.
   the checkout install (`scripts/install.sh`) and Docker are the longer-tested paths.
 - **Breadth over depth.** Many features (cloud checks, browser crawl, container scan) are new and
   field-untested.
+- **The 0.5.0 features have not had a live run yet.** The planner, exploration graph, trace search,
+  HTTP evidence replay, noise governor, provider rotation and approval log are covered by unit and
+  integration tests with scripted models, not by assessments of real targets. The governor's
+  thresholds are first guesses and have not been tuned.
+- **No browser capture.** OniOps records the requests it sends itself; it cannot yet record your own
+  browser session through logins, MFA or single-page apps.
 
 ## Acknowledgements
 
