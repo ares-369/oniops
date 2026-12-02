@@ -183,7 +183,7 @@ def cli_main(argv: list[str] | None = None) -> int:
 
     pl = sub.add_parser("plan", help="Event-driven planner: decompose a goal into investigation intents and drive them to an evidence-backed conclusion")
     pl.add_argument("--objective", required=True, help="Assessment goal")
-    pl.add_argument("--target", required=True, help="Primary in-scope target")
+    pl.add_argument("--target", default="", help="Primary in-scope target (optional)")
     pl.add_argument("--max-intents", type=int, default=6, help="Max investigation intents")
     pl.add_argument("--max-steps", type=int, default=6, help="Max worker steps per intent")
     pl.add_argument("--auth-header", default="", help="Authenticated session header for grey-box testing")
@@ -533,6 +533,7 @@ def _dispatch(ns, parser) -> int:
         return 0
 
     if ns.cmd == "plan":
+        from oniops.greybox import sanitize_auth_header
         _ensure_checkout_importable()
         try:
             import webui
@@ -544,12 +545,13 @@ def _dispatch(ns, parser) -> int:
         from oniops.planner import run_plan
         from oniops.providers import get_llm
         try:
-            rt = webui.scope.resolve(ns.target)
+            target_ip = webui.scope.resolve(ns.target).ip if ns.target else ""
+            auth = sanitize_auth_header(ns.auth_header) if ns.auth_header else ""
         except (ScopeViolation, ValueError, PermissionError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         res = run_plan(
-            ns.objective, rt.ip, llm=get_llm(), scope=webui.scope,
+            ns.objective, target_ip, llm=get_llm(), scope=webui.scope, auth_header=auth,
             runner=webui.active_runner(), db_path=webui.DB_PATH,
             emit=lambda ev, st, msg: print(f"[{ev}] {msg}", file=sys.stderr),
             max_intents=ns.max_intents, max_worker_steps=ns.max_steps)

@@ -96,3 +96,14 @@ def test_plan_requires_db():
     with pytest.raises(ValueError):
         run_plan("x", "10.0.0.5", llm=_LLM([]), scope=_Scope(),
                  runner=_Runner(), db_path="")
+
+
+def test_plan_forwards_auth_header(tmp_path, monkeypatch):
+    import oniops.planner as P
+    seen = []
+    monkeypatch.setattr(P, "run_agent", lambda *a, **k: (seen.append(k.get("auth_header")) or
+                                                          {"goal_status": "reported", "final": "x"}))
+    llm = _LLM(['{"intents": ["one"]}', '{"new_intents": []}'])
+    run_plan("g", "10.0.0.5", llm=llm, scope=_Scope(), runner=_Runner(),
+             db_path=str(tmp_path / "a.sqlite"), auth_header="Authorization: Bearer abc")
+    assert seen == ["Authorization: Bearer abc"]

@@ -67,7 +67,7 @@ def _reassess(bound, objective: str, target: str, db_path, results: list[dict]) 
 
 def run_plan(objective: str, target: str, *, llm, scope, runner,
              db_path: str | Path, emit=None, max_intents: int = 6,
-             max_worker_steps: int = 6, ctl=None) -> dict:
+             max_worker_steps: int = 6, ctl=None, auth_header: str = "") -> dict:
     """Plan and drive a goal to an evidence-backed conclusion. Requires a
     db_path (the exploration graph is the intent queue). Returns a structured
     result including goal_status and the exploration graph."""
@@ -114,12 +114,14 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
              f"[{intents_run + 1}] {nxt['title'][:80]}" + (f" via {pname}" if pname else ""))
         wres = run_agent(nxt["title"], target, llm=llm, scope=scope, runner=runner,
                          emit=emit, max_steps=max_worker_steps, db_path=db_path,
-                         worker="planner-worker", ctl=ctl, governor=governor, bound=bnd)
+                         worker="planner-worker", ctl=ctl, governor=governor, bound=bnd,
+                         auth_header=auth_header)
         if wres.get("goal_status") == "error" and bnd is not None:
             emit("PLAN_FAILOVER", "warn", f"Provider {pname} failed; retrying on default")
             wres = run_agent(nxt["title"], target, llm=llm, scope=scope, runner=runner,
                              emit=emit, max_steps=max_worker_steps, db_path=db_path,
-                             worker="planner-worker", ctl=ctl, governor=governor)
+                             worker="planner-worker", ctl=ctl, governor=governor,
+                             auth_header=auth_header)
             pname = f"{pname}(failover)" if pname else ""
         if pname:
             providers_used.append(pname)

@@ -1161,11 +1161,16 @@ def api_plan_start():
             return jsonify({"error": str(exc)}), 400
     max_intents = max(2, min(int(data.get("max_intents", 6) or 6), 10))
     max_steps = max(2, min(int(data.get("max_steps", 6) or 6), 12))
+    try:
+        auth_header = sanitize_auth_header(data.get("auth_header", "")) if data.get("auth_header") else ""
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     def _job(ctl):
         return run_plan(objective, target, llm=llm, scope=scope,
                         runner=active_runner(), emit=emit_event, db_path=DB_PATH,
-                        max_intents=max_intents, max_worker_steps=max_steps, ctl=ctl)
+                        max_intents=max_intents, max_worker_steps=max_steps, ctl=ctl,
+                        auth_header=auth_header)
 
     job_id = jobs.submit("plan", {"objective": objective[:80], "target": target or "(auto)"}, _job)
     return jsonify({"job_id": job_id})

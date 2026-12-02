@@ -1579,6 +1579,7 @@
               <div style="flex:1; min-width:180px;"><label style="display:block; font-size:11.5px; color:var(--text-muted); margin-bottom:5px; font-weight:600;">Target (optional)</label><input id="planTarget" aria-label="Plan target" class="input" style="width:100%;" placeholder="in-scope IP or host" /></div>
               <div><label style="display:block; font-size:11.5px; color:var(--text-muted); margin-bottom:5px; font-weight:600;">Max intents</label><select id="planMaxIntents" aria-label="Max intents" class="select"><option>4</option><option selected>6</option><option>8</option></select></div>
               <div><label style="display:block; font-size:11.5px; color:var(--text-muted); margin-bottom:5px; font-weight:600;">Steps/intent</label><select id="planMaxSteps" aria-label="Steps per intent" class="select"><option>4</option><option selected>6</option><option>8</option></select></div>
+              <div style="flex:1; min-width:200px;"><label style="display:block; font-size:11.5px; color:var(--text-muted); margin-bottom:5px; font-weight:600;">Grey-box auth header (optional)</label><input id="planAuthHeader" aria-label="Optional authenticated header for the planner" class="input" style="width:100%;" placeholder="Authorization: Bearer ... or Cookie: ..." /></div>
               <button class="btn btn-primary" id="planRunBtn" onclick="runPlan()"><i class="mdi mdi-play"></i> Run Plan</button>
             </div>
             <div id="planLog" class="terminal-box" style="min-height:100px; max-height:320px; overflow:auto; margin-top:12px;">No plan yet. Enter a goal and Run Plan.</div>
@@ -2210,13 +2211,14 @@
       const target = document.getElementById('planTarget').value.trim();
       const max_intents = parseInt(document.getElementById('planMaxIntents').value, 10);
       const max_steps = parseInt(document.getElementById('planMaxSteps').value, 10);
+      const auth_header = (document.getElementById('planAuthHeader')?.value || '').trim();
       const btn = document.getElementById('planRunBtn');
       btn.disabled = true; btn.innerHTML = '<i class="mdi mdi-loading mdi-spin"></i> Planning...';
       document.getElementById('planStatus').textContent = 'starting';
       document.getElementById('planLog').textContent = '[OniOps] decomposing goal into investigation intents...';
       document.getElementById('planFinal').innerHTML = '<span style="color:var(--text-muted);">Planner is working...</span>';
       try {
-        const r = await (await fetch('/api/plan/start', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({objective, target, max_intents, max_steps})})).json();
+        const r = await (await fetch('/api/plan/start', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({objective, target, max_intents, max_steps, auth_header})})).json();
         if (r.error) { document.getElementById('planLog').textContent = 'ERROR: ' + r.error; return; }
         const jid = r.job_id; let data = null;
         renderCtl('planCtl', jid);
