@@ -193,7 +193,31 @@ def _report_finding(runner, ip, args):
     return f"Independent validator result for '{title}' on {url}: status={status}\n{probe_out[:600]}"
 
 
+def _search_traces(runner, ip, args):
+    """Search other workers' prior step observations for a keyword, so an
+    investigation can reuse what another worker already saw. Excludes the
+    current job, and returns unverified observations (not proven findings)."""
+    db = args.get("_db_path")
+    if not db:
+        return "No data store configured; cross-worker trace search unavailable."
+    query = str(args.get("query") or "").strip()
+    if not query:
+        return "Provide a 'query' keyword to search other workers' observations."
+    from .exploration import ExplorationStore
+    from .jobs import current_job_id
+    hits = ExplorationStore(db).search_traces(
+        query, exclude_job=current_job_id() or "", limit=10)
+    if not hits:
+        return f"No other worker has recorded an observation matching '{query}'."
+    lines = [f"[{h['job_id']}/{h['worker']} step {h['step']}] {h['tool']} "
+             f"{h['args']}: {h['observation'][:200]}" for h in hits]
+    return (f"{len(hits)} prior observation(s) matching '{query}' "
+            f"(unverified, from other workers):\n" + "\n".join(lines))
+
+
 TOOLS: dict[str, dict] = {
+    "search_traces": {"needs_target": False,
+                      "desc": "Search OTHER workers' prior step observations by keyword to reuse what they already found. args: {query}", "fn": _search_traces},
     "nmap": {"needs_target": True,
              "desc": "Port & service scan. args: {target, mode: fast|full}", "fn": _nmap},
     "whatweb": {"needs_target": True,
@@ -465,7 +489,7 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
               emit: Callable[[str, str, str], None] | None = None,
               max_steps: int = 8, ctl=None,
               db_path: str | Path | None = None,
-              auth_header: str = "") -> dict:
+              auth_header: str = "", worker: str = "agent") -> dict:
     emit = emit or (lambda *a, **k: None)
     clean_auth = sanitize_auth_header(auth_header) if auth_header else ""
     tool_list = "\n".join(f"- {n}: {t['desc']}" for n, t in TOOLS.items())
@@ -602,6 +626,15 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
 
         obs = redact_secrets(obs or "(no output)")[:2000]
         transcript.append({"step": step, "thought": thought, "tool": tool, "args": targs, "observation": obs})
+        if db_path:
+            try:
+                from .exploration import ExplorationStore
+                from .jobs import current_job_id
+                ExplorationStore(db_path).record_trace(
+                    job_id=current_job_id() or "", worker=worker, step=step,
+                    tool=tool, args=targs, observation=obs)
+            except Exception:
+                pass  # trace persistence must never break the assessment
         messages.append({"role": "assistant", "content": reply[:600]})
         messages.append({"role": "user", "content": f"Observation from {tool}:\n{quarantined}\n\nNext JSON action, or a final object if done."})
         messages = compact_agent_messages(messages, keep_recent_turns=2)
