@@ -161,3 +161,50 @@ def test_agent_report_finding_independent_validator(tmp_path, scope):
     items = FindingsLedger(db).list_findings("10.0.0.150")
     assert len(items) == 1
     assert items[0]["status"] == "VERIFIED"
+
+
+# --- prove_goal evidence gate (1B) -------------------------------------------
+from oniops.agent import _verified_findings
+from oniops.findings import FindingsLedger
+
+
+class _Resolved:
+    def __init__(self, ip):
+        self.ip = ip
+
+
+class _FakeScope:
+    """Minimal stand-in: resolve() always yields the configured IP."""
+    def __init__(self, ip):
+        self._ip = ip
+
+    def resolve(self, host):
+        return _Resolved(self._ip)
+
+
+class TestVerifiedFindings:
+    def _ledger(self, tmp_path):
+        db = str(tmp_path / "findings.sqlite")
+        led = FindingsLedger(db)
+        led.upsert(target_ip="10.0.0.5", port=80, title="Open admin panel",
+                   category="service_exposure", severity="HIGH", status="VERIFIED",
+                   evidence="HTTP/1.1 200 OK", repro_cmd=[])
+        led.upsert(target_ip="10.0.0.5", port=80, title="Maybe a thing",
+                   category="service_exposure", severity="LOW", status="UNCONFIRMED",
+                   evidence="inconclusive", repro_cmd=[])
+        return db
+
+    def test_only_verified_returned(self, tmp_path):
+        db = self._ledger(tmp_path)
+        out = _verified_findings(db, "10.0.0.5", _FakeScope("10.0.0.5"))
+        assert [f["title"] for f in out] == ["Open admin panel"]
+        assert out[0]["status"] == "VERIFIED"
+
+    def test_no_db_is_empty(self):
+        assert _verified_findings(None, "10.0.0.5", _FakeScope("10.0.0.5")) == []
+
+    def test_unverified_target_is_empty(self, tmp_path):
+        db = self._ledger(tmp_path)
+        # A target that resolves to an IP with no verified finding proves nothing.
+        out = _verified_findings(db, "10.0.0.9", _FakeScope("10.0.0.9"))
+        assert out == []
