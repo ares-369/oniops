@@ -1283,6 +1283,7 @@
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
                 <button class="btn" onclick="runIdentityDemo()">Identity Graph</button>
                 <button class="btn" onclick="runPurpleDemo()">Purple Scorecard</button>
+                <button class="btn" onclick="runSurfaceRankDemo()">Rank Surface</button>
               </div>
             </div>
             <div class="panel-body" id="identityPurpleBox" style="color:var(--text-muted); overflow-x:auto;">Click Identity Graph or Purple Scorecard to render live SVG analysis.</div>
@@ -1486,6 +1487,13 @@
             <button class="btn" onclick="loadAttackNarrative()"><i class="mdi mdi-refresh"></i> Generate Narrative</button>
           </div>
           <div class="panel-body"><pre id="narrativeBox" style="white-space:pre-wrap; font-size:12px; color:var(--text-muted); margin:0;">Click Generate Narrative to build a chronological evidence storyline from the ledger.</pre></div>
+        </div>
+        <div class="panel" style="margin-top:16px;">
+          <div class="panel-header">
+            <div class="panel-title"><i class="mdi mdi-shield-check-outline"></i> 7-Question Triage Gate &amp; VRT (P1–P5)</div>
+            <button class="btn" onclick="loadTriageGate()"><i class="mdi mdi-refresh"></i> Run Triage Gate</button>
+          </div>
+          <div class="panel-body" id="triageGateBox" style="color:var(--text-muted);">Click Run Triage Gate to score report-readiness and Bugcrowd VRT priorities across stored findings.</div>
         </div>
 </section>
       <!-- VIEW: AI SECURITY & GRC -->
@@ -1965,6 +1973,43 @@
         const data = await res.json();
         box.innerHTML = (data.coverage_svg || '') + `<div style="font-size:11.5px;margin-top:6px;">Detection Rate: ${data.detection_rate_pct}% | Rule gaps: ${(data.rule_gaps||[]).join(', ') || 'none'}</div>`;
       } catch (e) { box.textContent = 'Purple evaluation error.'; }
+    }
+
+    async function loadTriageGate() {
+      const box = document.getElementById('triageGateBox');
+      if (!box) return;
+      try {
+        const res = await fetch('/api/triage/gate');
+        const data = await res.json();
+        const rows = (data.findings || []).map(f =>
+          `<tr><td>${escH(f.title)}</td><td><span class="badge badge-neutral">${escH((f.vrt||{}).priority || 'P4')}</span></td><td>${escH((f.vrt||{}).cwe || '')}</td><td>${escH(f.score)}</td><td>${f.ready ? '<span style="color:#22c55e">READY</span>' : '<span style="color:#f59e0b">NEEDS WORK</span>'}</td></tr>`
+        ).join('');
+        box.innerHTML = `<div style="font-size:12px;margin-bottom:8px;">Ready to report: <strong>${data.ready || 0} / ${data.total || 0}</strong></div>`
+          + (rows ? `<div class="table-wrap"><table><thead><tr><th>Finding</th><th>VRT</th><th>CWE</th><th>Gate</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>` : 'No findings in ledger yet.');
+      } catch (e) { box.textContent = 'Triage gate error.'; }
+    }
+
+    async function runSurfaceRankDemo() {
+      const box = document.getElementById('identityPurpleBox');
+      if (!box) return;
+      try {
+        const res = await fetch('/api/surface/rank', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            assets: [
+              {url: 'https://app.lab/mcp/sse', service: 'mcp'},
+              {url: 'https://app.lab/oauth/authorize?redirect=https://x'},
+              {url: 'https://app.lab/graphql', notes: 'introspection enabled'},
+              {url: 'https://app.lab/about'}
+            ]
+          })
+        });
+        const data = await res.json();
+        const rows = (data.ranked || []).map(r =>
+          `<tr><td style="font-family:monospace">${escH(r.target)}</td><td><strong>${r.priority_score}</strong></td><td>${escH((r.signals||[]).join(', ') || 'baseline')}</td><td style="font-family:monospace">${escH(r.recommended_next)}</td></tr>`
+        ).join('');
+        box.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Target</th><th>Score</th><th>Signals</th><th>Recommended</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      } catch (e) { box.textContent = 'Surface ranker error.'; }
     }
 
     async function loadAttackNarrative() {

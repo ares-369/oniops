@@ -254,9 +254,9 @@ still edit `config.yaml` (scope and attack host), see
 
   ![OniOps Engagement Governance, Continuous Drift and Purple-Team Coverage Loop](docs/diagrams/oniops-purple-governance.png)
 - **7-Question Triage Gate, VRT (`P1–P5`) Mapping, Surface Ranker & Engagement Scaffolder** (new in 1.2.1) —
-  `oniops/triage_vrt.py` (`oniops triage-gate`, `GET /api/triage/gate`) checks every finding against 7
+  `oniops/triage_vrt.py` (`oniops triage-gate`, `GET /api/triage/gate`, and the Reports UI panel) checks every finding against 7
   deterministic report-readiness gates and maps categories to Bugcrowd VRT (`P1–P5`) + CWE IDs;
-  `rank_attack_surface` (`POST /api/surface/rank`) prioritizes discovered MCP/OAuth/GraphQL/admin/SSRF
+  `rank_attack_surface` (`POST /api/surface/rank`, and the Intelligence UI Rank Surface button) prioritizes discovered MCP/OAuth/GraphQL/admin/SSRF
   surfaces; and `oniops/engagement_scaffold.py` adds `oniops engage-init` (workspace scaffolding) and
   `oniops export-skills` (portable `SKILL.md` bundles for Claude Code, Codex CLI, and Antigravity).
 - **Safety and audit controls** — explicit CIDR/host scope allow-list with

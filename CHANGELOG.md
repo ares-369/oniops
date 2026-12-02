@@ -7,6 +7,13 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [1.2.2-beta] — 2026-12-02
+
+### Added
+
+- **Web UI parity for 1.2.1 features** — added interactive **7-Question Triage Gate & VRT (`P1–P5`)** panel in Reports and **Rank Surface** action in Assessment Intelligence.
+
+
 ## [1.2.1-beta] — 2026-12-02
 
 ### Added
