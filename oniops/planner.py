@@ -28,18 +28,41 @@ from .jobs import current_job_id
 from .ratelimit import NoiseGovernor
 
 
-def _decompose(bound, objective: str, target: str, scope) -> list[str]:
+def _parse_intents(items) -> list[tuple[str, int]]:
+    """Accept intents as plain strings or {intent, gain} objects; return
+    (text, gain 1-5) pairs. Unscored intents default to gain 3."""
+    out: list[tuple[str, int]] = []
+    for x in (items or []):
+        if x is None:
+            continue
+        if isinstance(x, dict):
+            text = str(x.get("intent") or x.get("title") or "").strip()[:200]
+            try:
+                gain = max(1, min(5, int(x.get("gain", 3))))
+            except (TypeError, ValueError):
+                gain = 3
+        else:
+            text, gain = str(x).strip()[:200], 3
+        if text:
+            out.append((text, gain))
+    return out
+
+
+def _decompose(bound, objective: str, target: str, scope) -> list[tuple[str, int]]:
     msgs = [
         {"role": "system", "content": (
             "You are OniOps' planner for a scope-locked, authorized assessment. "
             f"Authorized scope: {', '.join(scope.cidrs)}. Decompose the goal into "
             "2-5 concrete, independent investigation intents, each a short "
-            'imperative. Reply with ONLY JSON: {"intents": ["...", "..."]}.')},
+            "imperative, with an expected information-gain score from 1 (low) to "
+            "5 (high) - how much running it would reduce uncertainty. Order them "
+            "most informative first. Reply with ONLY JSON: "
+            '{"intents": [{"intent": "...", "gain": 4}, ...]}.')},
         {"role": "user", "content": f"Goal: {objective}\nPrimary target: {target or '(none)'}"},
     ]
     res = bound.chat(msgs, temperature=0.2, max_tokens=400)
     data = _extract_json(res.text or "") or {}
-    return [str(x).strip()[:200] for x in (data.get("intents") or []) if str(x).strip()]
+    return _parse_intents(data.get("intents"))
 
 
 def _reassess(bound, objective: str, target: str, db_path, results: list[dict]) -> list[str]:
@@ -54,7 +77,8 @@ def _reassess(bound, objective: str, target: str, db_path, results: list[dict]) 
             "You are OniOps' planner reacting to new evidence. Based on the "
             "findings and the investigations already done, propose any FURTHER "
             "investigation intents that the evidence now warrants (short "
-            'imperatives), or none. Reply with ONLY JSON: {"new_intents": ["..."]}.')},
+            "imperatives with a 1-5 information-gain score), or none. Reply with "
+            'ONLY JSON: {"new_intents": [{"intent": "...", "gain": 3}, ...]}.')},
         {"role": "user", "content": (
             f"Goal: {objective}\nTarget: {target or '(none)'}\n"
             f"Findings so far: {summ}\n"
@@ -62,7 +86,7 @@ def _reassess(bound, objective: str, target: str, db_path, results: list[dict]) 
     ]
     res = bound.chat(msgs, temperature=0.2, max_tokens=400)
     data = _extract_json(res.text or "") or {}
-    return [str(x).strip()[:200] for x in (data.get("new_intents") or []) if str(x).strip()]
+    return _parse_intents(data.get("new_intents"))
 
 
 def run_plan(objective: str, target: str, *, llm, scope, runner,
@@ -82,9 +106,9 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
     bound = llm.for_role("planner")
 
     emit("PLAN_START", "busy", f"Planning: {objective[:80]}")
-    for intent in _decompose(bound, objective, target, scope)[:max_intents]:
+    for intent, gain in _decompose(bound, objective, target, scope)[:max_intents]:
         nid = expl.add_node("intent", intent, assessment=assessment,
-                            target_ip=target or "", status="open")
+                            target_ip=target or "", status="open", priority=gain)
         expl.add_edge(goal_node, nid, "spawns")
 
     results: list[dict] = []
@@ -162,11 +186,11 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
 
         if intents_run < max_intents:
             queued = len(expl.open_intents(assessment))
-            for intent in _reassess(bound, objective, target, db_path, results):
+            for intent, gain in _reassess(bound, objective, target, db_path, results):
                 if intents_run + queued >= max_intents:
                     break
                 nid = expl.add_node("intent", intent, assessment=assessment,
-                                    target_ip=target or "", status="open")
+                                    target_ip=target or "", status="open", priority=gain)
                 expl.add_edge(goal_node, nid, "spawns")
                 queued += 1
 

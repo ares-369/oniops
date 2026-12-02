@@ -56,12 +56,15 @@ class ExplorationStore:
                 target_ip TEXT NOT NULL DEFAULT '',
                 finding_id INTEGER,
                 status TEXT NOT NULL DEFAULT '',
+                priority INTEGER NOT NULL DEFAULT 0,
                 created TEXT NOT NULL
             )""")
             cols = {r["name"] for r in
                     con.execute("PRAGMA table_info(exploration_nodes)").fetchall()}
             if "status" not in cols:
                 con.execute("ALTER TABLE exploration_nodes ADD COLUMN status TEXT NOT NULL DEFAULT ''")
+            if "priority" not in cols:
+                con.execute("ALTER TABLE exploration_nodes ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
             con.execute("""
             CREATE TABLE IF NOT EXISTS exploration_edges (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -90,7 +93,8 @@ class ExplorationStore:
 
     def add_node(self, kind: str, title: str, *, assessment: str = "",
                  detail: str = "", target_ip: str = "",
-                 finding_id: int | None = None, status: str = "") -> int:
+                 finding_id: int | None = None, status: str = "",
+                 priority: int = 0) -> int:
         """Add an exploration node. kind must be one of NODE_KINDS. detail is
         secret-redacted. Returns the new node id."""
         k = (kind or "").lower().strip()
@@ -99,11 +103,11 @@ class ExplorationStore:
         with self._conn() as con:
             cur = con.execute(
                 """INSERT INTO exploration_nodes
-                   (assessment, kind, title, detail, target_ip, finding_id, status, created)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (assessment, kind, title, detail, target_ip, finding_id, status, priority, created)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (assessment[:120], k, str(title)[:300], redact_secrets(detail)[:4000],
                  target_ip[:64], int(finding_id) if finding_id is not None else None,
-                 str(status)[:20], _now_iso()),
+                 str(status)[:20], int(priority), _now_iso()),
             )
             con.commit()
             return int(cur.lastrowid)
@@ -159,11 +163,12 @@ class ExplorationStore:
             if assessment:
                 rows = con.execute(
                     "SELECT * FROM exploration_nodes WHERE kind='intent' AND "
-                    "status='open' AND assessment=? ORDER BY id", (assessment,)).fetchall()
+                    "status='open' AND assessment=? ORDER BY priority DESC, id ASC",
+                    (assessment,)).fetchall()
             else:
                 rows = con.execute(
                     "SELECT * FROM exploration_nodes WHERE kind='intent' AND "
-                    "status='open' ORDER BY id").fetchall()
+                    "status='open' ORDER BY priority DESC, id ASC").fetchall()
         return [dict(r) for r in rows]
 
     def next_open_intent(self, assessment: str = "") -> dict | None:
