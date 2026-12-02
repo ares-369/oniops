@@ -50,6 +50,7 @@ from oniops.greybox import (
 from oniops.jobs import JobManager, current_job_id
 from oniops.kali import KaliRunner
 from oniops.pdf import markdown_to_pdf
+from oniops.planner import run_plan
 from oniops.playbooks import load_playbooks, render_step_cmd
 from oniops.providers import get_llm
 from oniops.scope import Scope, ScopeViolation
@@ -1143,6 +1144,53 @@ def api_agent_start():
 
     job_id = jobs.submit("agent", {"objective": objective[:80], "target": target or "(auto)"}, _job)
     return jsonify({"job_id": job_id})
+
+
+@app.route("/api/plan/start", methods=["POST"])
+def api_plan_start():
+    """Launch the event-driven investigation planner as a background job."""
+    data = request.get_json(silent=True) or {}
+    objective = (data.get("objective") or "").strip()
+    if not objective or len(objective) > 500:
+        return jsonify({"error": "Provide a goal (1-500 chars)."}), 400
+    target = (data.get("target") or "").strip()
+    if target:
+        try:
+            target = scope.resolve(target).ip
+        except ScopeViolation as exc:
+            return jsonify({"error": str(exc)}), 400
+    max_intents = max(2, min(int(data.get("max_intents", 6) or 6), 10))
+    max_steps = max(2, min(int(data.get("max_steps", 6) or 6), 12))
+
+    def _job(ctl):
+        return run_plan(objective, target, llm=llm, scope=scope,
+                        runner=active_runner(), emit=emit_event, db_path=DB_PATH,
+                        max_intents=max_intents, max_worker_steps=max_steps, ctl=ctl)
+
+    job_id = jobs.submit("plan", {"objective": objective[:80], "target": target or "(auto)"}, _job)
+    return jsonify({"job_id": job_id})
+
+
+@app.route("/api/traffic/replay", methods=["POST"])
+def api_traffic_replay():
+    """Re-issue a captured idempotent (GET/HEAD) request, scope-checked."""
+    from oniops.traffic import TrafficStore
+    data = request.get_json(silent=True) or {}
+    try:
+        cid = int(data.get("capture_id") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"error": "capture_id must be an integer"}), 400
+    if cid <= 0:
+        return jsonify({"error": "Provide a capture_id."}), 400
+    try:
+        auth = sanitize_auth_header(data.get("auth_header", "")) if data.get("auth_header") else ""
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    try:
+        result = TrafficStore(DB_PATH).replay(cid, active_runner(), scope, auth_header=auth)
+    except ScopeViolation as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(result)
 
 
 @app.route("/api/aisec/probes")

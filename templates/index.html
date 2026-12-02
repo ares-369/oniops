@@ -1570,6 +1570,21 @@
           <div class="panel-header"><div class="panel-title"><i class="mdi mdi-robot-outline"></i> Agent Report</div><div style="display:flex; gap:8px;"><button class="btn btn-sm" onclick="downloadText('oniops-agent-report.md', window._lastAgentMd || '')"><i class="mdi mdi-download"></i> .md</button><button class="btn btn-sm" onclick="downloadPdf('oniops-agent-report.pdf', 'OniOps Autonomous Agent Report', window._lastAgentMd || '')"><i class="mdi mdi-file-pdf-box"></i> .pdf</button></div></div>
           <div class="panel-body"><div id="agentFinal" style="color:var(--text-muted);">&mdash;</div></div>
         </div>
+        <div class="panel" style="margin-top:16px;">
+          <div class="panel-header"><div class="panel-title"><i class="mdi mdi-vector-polyline"></i> Investigation Planner</div><span class="panel-subtle" style="color:var(--text-dim); font-size:11px;">decomposes a goal into intents, runs workers, reasons from evidence</span><span class="badge badge-neutral" id="planStatus" style="margin-left:8px;">idle</span><span id="planCtl" style="margin-left:8px;"></span></div>
+          <div class="panel-body">
+            <label style="display:block; font-size:12px; color:var(--text-muted); margin-bottom:5px; font-weight:600;">Goal</label>
+            <input id="planObjective" aria-label="Plan goal" class="input" style="width:100%;" placeholder="e.g. Assess the authorization boundaries of the API host" />
+            <div style="display:flex; gap:12px; margin-top:12px; flex-wrap:wrap; align-items:end;">
+              <div style="flex:1; min-width:180px;"><label style="display:block; font-size:11.5px; color:var(--text-muted); margin-bottom:5px; font-weight:600;">Target (optional)</label><input id="planTarget" aria-label="Plan target" class="input" style="width:100%;" placeholder="in-scope IP or host" /></div>
+              <div><label style="display:block; font-size:11.5px; color:var(--text-muted); margin-bottom:5px; font-weight:600;">Max intents</label><select id="planMaxIntents" aria-label="Max intents" class="select"><option>4</option><option selected>6</option><option>8</option></select></div>
+              <div><label style="display:block; font-size:11.5px; color:var(--text-muted); margin-bottom:5px; font-weight:600;">Steps/intent</label><select id="planMaxSteps" aria-label="Steps per intent" class="select"><option>4</option><option selected>6</option><option>8</option></select></div>
+              <button class="btn btn-primary" id="planRunBtn" onclick="runPlan()"><i class="mdi mdi-play"></i> Run Plan</button>
+            </div>
+            <div id="planLog" class="terminal-box" style="min-height:100px; max-height:320px; overflow:auto; margin-top:12px;">No plan yet. Enter a goal and Run Plan.</div>
+            <div id="planFinal" style="color:var(--text-muted); margin-top:12px;">&mdash;</div>
+          </div>
+        </div>
       </section>
 
       <!-- VIEW: SETTINGS -->
@@ -1879,8 +1894,8 @@
         const t = await fetch('/api/traffic').then(r => r.json());
         const caps = t.captures || [];
         document.getElementById('trafStats').textContent = `${caps.length} captured exchange(s)`;
-        const rows = caps.map(c => `<tr><td>${escH(c.method)}</td><td style="max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:monospace" title="${escH(c.url)}">${escH(c.url)}</td><td>${c.status || '&mdash;'}</td><td style="font-family:monospace">${escH(c.target_ip)}</td><td>${c.finding_id ? ('#' + c.finding_id) : '&mdash;'}</td><td style="font-family:monospace; color:var(--text-dim)" title="${escH(c.sha256)}">${escH(String(c.sha256 || '').slice(0,10))}</td></tr>`).join('');
-        document.getElementById('trafList').innerHTML = rows ? `<div class="table-wrap"><table><thead><tr><th>Method</th><th>URL</th><th>Status</th><th>Target</th><th>Finding</th><th>Evidence</th></tr></thead><tbody>${rows}</tbody></table></div>` : _intelEmpty('No captured HTTP evidence yet.');
+        const rows = caps.map(c => `<tr><td>${escH(c.method)}</td><td style="max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:monospace" title="${escH(c.url)}">${escH(c.url)}</td><td>${c.status || '&mdash;'}</td><td style="font-family:monospace">${escH(c.target_ip)}</td><td>${c.finding_id ? ('#' + c.finding_id) : '&mdash;'}</td><td style="font-family:monospace; color:var(--text-dim)" title="${escH(c.sha256)}">${escH(String(c.sha256 || '').slice(0,10))}</td><td>${['GET','HEAD'].includes(String(c.method).toUpperCase()) ? `<button class="btn btn-sm" title="Replay this request" onclick="replayCapture(${c.id})"><i class="mdi mdi-replay"></i></button>` : ''}</td></tr>`).join('');
+        document.getElementById('trafList').innerHTML = rows ? `<div class="table-wrap"><table><thead><tr><th>Method</th><th>URL</th><th>Status</th><th>Target</th><th>Finding</th><th>Evidence</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : _intelEmpty('No captured HTTP evidence yet.');
       } catch (e) { document.getElementById('trafList').innerHTML = _intelErr(e); }
 
       try {
@@ -2187,6 +2202,57 @@
     async function setModel(m) {
       await fetch('/api/model', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({model:m})});
       loadStatus();
+    }
+
+    async function runPlan() {
+      const objective = document.getElementById('planObjective').value.trim();
+      if (!objective) { document.getElementById('planLog').textContent = 'Enter a goal first.'; return; }
+      const target = document.getElementById('planTarget').value.trim();
+      const max_intents = parseInt(document.getElementById('planMaxIntents').value, 10);
+      const max_steps = parseInt(document.getElementById('planMaxSteps').value, 10);
+      const btn = document.getElementById('planRunBtn');
+      btn.disabled = true; btn.innerHTML = '<i class="mdi mdi-loading mdi-spin"></i> Planning...';
+      document.getElementById('planStatus').textContent = 'starting';
+      document.getElementById('planLog').textContent = '[OniOps] decomposing goal into investigation intents...';
+      document.getElementById('planFinal').innerHTML = '<span style="color:var(--text-muted);">Planner is working...</span>';
+      try {
+        const r = await (await fetch('/api/plan/start', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({objective, target, max_intents, max_steps})})).json();
+        if (r.error) { document.getElementById('planLog').textContent = 'ERROR: ' + r.error; return; }
+        const jid = r.job_id; let data = null;
+        renderCtl('planCtl', jid);
+        for (let i = 0; i < 200; i++) {
+          await sleep(2000);
+          const j = await (await fetch('/api/job/' + jid)).json();
+          const tv = await (await fetch('/api/telemetry')).json();
+          const steps = (tv.events || []).filter(e => (e.stage || '').startsWith('PLAN') || (e.stage || '').startsWith('AGENT')).slice(0, 18).reverse().map(e => `[${e.stage}] ${e.title}`).join('\n');
+          document.getElementById('planStatus').textContent = j.status;
+          if (steps) document.getElementById('planLog').textContent = steps;
+          if (j.status === 'done' || j.status === 'cancelled') { data = j.result; break; }
+          if (j.status === 'error') { document.getElementById('planLog').textContent = 'ERROR: ' + (j.error || 'failed'); return; }
+        }
+        if (!data) { document.getElementById('planLog').textContent += '\n[timed out waiting for planner]'; return; }
+        document.getElementById('planStatus').textContent = data.goal_status || 'done';
+        const intents = (data.intents || []).map((it, i) => `#${i + 1} [${it.goal_status || '-'}]${it.provider ? ' via ' + it.provider : ''}  ${it.intent}\n   ${String(it.final || '').slice(0, 300)}`).join('\n\n');
+        document.getElementById('planLog').textContent = intents || '(no intents run)';
+        const vf = (data.verified_findings || []).map(f => `- ${f.title} (${f.severity}, ${f.status})`).join('\n');
+        const used = (data.providers_used || []).join(', ');
+        window._lastPlanMd = `# OniOps Plan\n\n**Goal:** ${data.objective || ''}\n**Target:** ${data.target || '-'}\n**Outcome:** ${data.goal_status}\n**Intents run:** ${data.intents_run}\n**Providers:** ${used || 'default'}\n\n## Verified findings\n${vf || '_none_'}\n`;
+        document.getElementById('planFinal').innerHTML = renderMarkdown(window._lastPlanMd);
+      } catch (e) {
+        document.getElementById('planLog').textContent = 'Request failed: ' + e;
+      } finally {
+        btn.disabled = false; btn.innerHTML = '<i class="mdi mdi-play"></i> Run Plan';
+        clearCtl('planCtl');
+      }
+    }
+
+    async function replayCapture(id) {
+      try {
+        const r = await (await fetch('/api/traffic/replay', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({capture_id: id})})).json();
+        if (r.error) { alert('Replay #' + id + ': ' + r.error); return; }
+        alert(`Replay #${id}: ${r.exit_code === 0 ? 'issued' : 'request error'}; ${r.matched ? 'MATCHED original' : 'DIFFERS from original'} (new evidence #${r.replay_evidence_id})`);
+        loadIntel();
+      } catch (e) { alert('Replay failed: ' + e); }
     }
 
     async function runAgent() {
