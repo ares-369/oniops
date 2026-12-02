@@ -7,6 +7,15 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [1.2.1-beta] — 2026-12-02
+
+### Added
+
+- **7-Question Triage Gate & Bugcrowd VRT (`P1–P5`) Mapping** — `oniops/triage_vrt.py` (`oniops triage-gate`, `GET /api/triage/gate`) checks findings for scope, reproducibility, independent verification, real impact, deduplication, secret redaction, and CWE/VRT remediation.
+- **Attack-Surface Ranker** — `rank_attack_surface` (`POST /api/surface/rank`) prioritizes discovered MCP, OAuth/OIDC, GraphQL, admin, SSRF, and OpenAPI targets.
+- **Engagement Scaffolder & Portable Skill Export** — `oniops/engagement_scaffold.py` adds `oniops engage-init` and `oniops export-skills` (`SKILL.md` for Claude Code, Codex CLI, and Antigravity).
+
+
 ## [1.2.0-beta] — 2026-12-02
 
 ### Added

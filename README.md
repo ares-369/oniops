@@ -253,6 +253,12 @@ still edit `config.yaml` (scope and attack host), see
 - **Built-in SVG Visual Charts & Graphs** (new in 1.1.1) — `oniops/charts.py` and `GET /api/charts/overview` render offline-safe inline SVG severity donuts, verification/purple-team radial gauges, LLM trust scorecard bars, and directed identity escalation graphs directly in the Assessment Intelligence UI and reports.
 
   ![OniOps Engagement Governance, Continuous Drift and Purple-Team Coverage Loop](docs/diagrams/oniops-purple-governance.png)
+- **7-Question Triage Gate, VRT (`P1–P5`) Mapping, Surface Ranker & Engagement Scaffolder** (new in 1.2.1) —
+  `oniops/triage_vrt.py` (`oniops triage-gate`, `GET /api/triage/gate`) checks every finding against 7
+  deterministic report-readiness gates and maps categories to Bugcrowd VRT (`P1–P5`) + CWE IDs;
+  `rank_attack_surface` (`POST /api/surface/rank`) prioritizes discovered MCP/OAuth/GraphQL/admin/SSRF
+  surfaces; and `oniops/engagement_scaffold.py` adds `oniops engage-init` (workspace scaffolding) and
+  `oniops export-skills` (portable `SKILL.md` bundles for Claude Code, Codex CLI, and Antigravity).
 - **Safety and audit controls** — explicit CIDR/host scope allow-list with
   multi-record DNS rebinding and embedded command IP verification,
   non-destructive command guard, SHA-256 hashes of stored evidence,

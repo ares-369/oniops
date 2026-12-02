@@ -1389,6 +1389,30 @@ def api_purple_evaluate():
     return jsonify(cov)
 
 
+@app.route("/api/triage/gate")
+def api_triage_gate():
+    """Run the 7-Question Triage Gate and VRT (P1-P5) mapping across stored ledger findings."""
+    from oniops.triage_vrt import run_triage_gate
+
+    rows = ledger.list_findings(limit=500)
+    seen: set[tuple[str, str, str]] = set()
+    out = []
+    for f in rows:
+        g = run_triage_gate(f, existing_keys=seen)
+        seen.add(g["dedup_key"])
+        out.append({"id": f.get("id"), "title": f.get("title"), "ready": g["ready_to_report"], "score": g["score"], "vrt": g["vrt"], "checks": g["checks"]})
+    return jsonify({"total": len(out), "ready": sum(1 for r in out if r["ready"]), "findings": out})
+
+
+@app.route("/api/surface/rank", methods=["POST"])
+def api_surface_rank():
+    """Rank discovered endpoints/services by security-testing priority."""
+    from oniops.triage_vrt import rank_attack_surface
+
+    body = request.get_json(silent=True) or {}
+    return jsonify({"ranked": rank_attack_surface(body.get("assets") or [])})
+
+
 @app.route("/api/narrative/latest")
 def api_narrative_latest():
     """Generate chronological Markdown + JSON attack narrative from stored findings."""

@@ -313,6 +313,18 @@ def cli_main(argv: list[str] | None = None) -> int:
     ab = sub.add_parser("agentic-bench", help="Run the bundled offline AgenticBenchTarget and report precision/recall/F1")
     ab.add_argument("--json", action="store_true", help="Output JSON metrics")
 
+    ei = sub.add_parser("engage-init", help="Scaffold a structured engagement workspace (scope.yaml, threat-model.json, checkpoint.json)")
+    ei.add_argument("dest", help="Directory path to create")
+    ei.add_argument("--name", required=True, help="Engagement name")
+    ei.add_argument("--preset", default="web-app", choices=["web-app", "api", "ai-redteam", "cloud", "purple"])
+    ei.add_argument("--target", action="append", default=[], help="Authorized target CIDR/host (repeatable)")
+
+    es = sub.add_parser("export-skills", help="Export portable OniOps SKILL.md bundles for Claude Code, Codex CLI, and Antigravity")
+    es.add_argument("dest", help="Target skills directory")
+
+    tg = sub.add_parser("triage-gate", help="Run the 7-Question Triage Gate and Bugcrowd VRT (P1-P5) mapping on stored findings")
+    tg.add_argument("--db", default="", help="Optional path to oniops.sqlite")
+
     ns = parser.parse_args(args_list)
 
     try:
@@ -842,6 +854,31 @@ def _dispatch(ns, parser) -> int:
         res = score_agentic_benchmark()
         print(json.dumps(res, indent=2))
         return 0 if res["false_negative"] == 0 and res["false_positive"] == 0 else 1
+
+    if ns.cmd == "engage-init":
+        from .engagement_scaffold import scaffold_engagement
+        res = scaffold_engagement(ns.dest, ns.name, preset=ns.preset, targets=ns.target or None)
+        print(json.dumps(res, indent=2))
+        return 0
+
+    if ns.cmd == "export-skills":
+        from .engagement_scaffold import export_agent_skills
+        res = export_agent_skills(ns.dest)
+        print(json.dumps(res, indent=2))
+        return 0
+
+    if ns.cmd == "triage-gate":
+        from .triage_vrt import run_triage_gate
+        dbp = ns.db or _default_db_path()
+        rows = FindingsLedger(dbp).list_findings(limit=500)
+        seen: set[tuple[str, str, str]] = set()
+        results = []
+        for f in rows:
+            g = run_triage_gate(f, existing_keys=seen)
+            seen.add(g["dedup_key"])
+            results.append({"id": f.get("id"), "title": f.get("title"), "ready": g["ready_to_report"], "score": g["score"], "vrt": g["vrt"]})
+        print(json.dumps({"total": len(results), "ready": sum(1 for r in results if r["ready"]), "findings": results}, indent=2))
+        return 0
 
     parser.print_help()
     return 1
