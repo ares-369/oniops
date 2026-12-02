@@ -7,6 +7,15 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [0.9.0-beta] — 2026-12-02
+
+### Added
+
+- **Unified Identity, Kubernetes RBAC & Multi-Cloud IAM Graph (D1–D3, D5)** — `oniops/identity_graph.py` ingests Active Directory / BloodHound JSON exports (Kerberoastable SPNs, AS-REP roastable accounts, unconstrained delegation, ADCS ESC1 templates), Kubernetes RBAC manifests, and AWS/Azure/GCP IAM policies into one normalized graph and computes shortest privilege-escalation paths.
+- **Multi-Host Attack-Chain Engine & Lockout Guard (D4, D6)** — `oniops/attack_chains.py` enforces account-lockout safety margins (`check_lockout_safe`), tracks redacted credential fingerprints (`CredentialContext`), and correlates verified footholds with identity-graph hops into `VERIFIED_CHAIN` / `HYPOTHETICAL_CHAIN` paths.
+- **CLI** — `oniops identity-audit` runs unified BloodHound, Kubernetes RBAC, and cloud IAM graph analysis from the command line.
+
+
 ## [0.8.0-beta] — 2026-12-02
 
 ### Added

@@ -292,6 +292,14 @@ def cli_main(argv: list[str] | None = None) -> int:
     vl.add_argument("--target", default="", help="Target URL to validate")
     vl.add_argument("--dry-run", action="store_true", help="Check scope and preconditions without sending traffic")
 
+    ida = sub.add_parser("identity-audit", help="Unified AD/BloodHound, Kubernetes RBAC and multi-cloud IAM graph audit")
+    ida.add_argument("--bloodhound", default="", help="Path to BloodHound-style JSON export")
+    ida.add_argument("--k8s-rbac", default="", help="Path to JSON/YAML Kubernetes RBAC manifest list")
+    ida.add_argument("--cloud-iam", default="", help="Path to normalized cloud IAM JSON export")
+    ida.add_argument("--provider", default="aws", choices=["aws", "azure", "gcp"], help="Cloud provider for --cloud-iam")
+    ida.add_argument("--from-node", default="", help="Optional start principal ID to compute shortest escalation paths")
+    ida.add_argument("--output", default="", help="Write JSON report to this path")
+
     ns = parser.parse_args(args_list)
 
     try:
@@ -765,6 +773,34 @@ def _dispatch(ns, parser) -> int:
         res = eng.run(ns.template, ValidationContext(target_url=ns.target, dry_run=ns.dry_run))
         print(json.dumps(res.to_dict(), indent=2))
         return 0 if res.verified or ns.dry_run else 1
+
+    if ns.cmd == "identity-audit":
+        import yaml
+
+        from .identity_graph import IdentityGraph
+        g = IdentityGraph()
+        if ns.bloodhound:
+            g.ingest_bloodhound(json.loads(Path(ns.bloodhound).expanduser().read_text(encoding="utf-8")))
+        if ns.k8s_rbac:
+            raw_k8s = list(yaml.safe_load_all(Path(ns.k8s_rbac).expanduser().read_text(encoding="utf-8")))
+            manifests = []
+            for doc in raw_k8s:
+                if isinstance(doc, list):
+                    manifests.extend(doc)
+                elif isinstance(doc, dict):
+                    manifests.append(doc)
+            g.ingest_k8s_rbac(manifests)
+        if ns.cloud_iam:
+            g.ingest_cloud_iam(json.loads(Path(ns.cloud_iam).expanduser().read_text(encoding="utf-8")), provider=ns.provider)
+        out = g.summary()
+        if ns.from_node:
+            out["escalation_paths"] = g.find_escalation_paths(ns.from_node)
+        serialized = json.dumps(out, indent=2)
+        if ns.output:
+            Path(ns.output).expanduser().write_text(serialized + "\n", encoding="utf-8")
+        else:
+            print(serialized)
+        return 0
 
     parser.print_help()
     return 1
