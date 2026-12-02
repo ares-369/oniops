@@ -24,9 +24,10 @@ import argparse
 import ipaddress
 import json
 import os
+import re
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import __version__
@@ -82,6 +83,28 @@ def _parse_kv(items: list[str], list_keys: tuple[str, ...] = ()) -> dict:
         k, v = item.split("=", 1)
         out[k.strip()] = _kv_value(v, as_list=k.strip() in list_keys)
     return out
+
+
+def _parse_when(raw: str, now: datetime) -> datetime:
+    """'90m', '24h', '7d' (ago) or an ISO-8601 time."""
+    from .siem import parse_time
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([mhd])\s*", raw or "")
+    if m:
+        n = float(m.group(1))
+        return now - {"m": timedelta(minutes=n), "h": timedelta(hours=n), "d": timedelta(days=n)}[m.group(2)]
+    dt = parse_time(raw)
+    if dt is None:
+        raise ValueError(f"cannot read time {raw!r} (use 90m, 24h, 7d or an ISO time)")
+    return dt
+
+
+def _parse_window(since: str, until: str) -> tuple[datetime, datetime]:
+    now = datetime.now(timezone.utc)
+    end = _parse_when(until, now) if until else now
+    start = _parse_when(since or "24h", now)
+    if start >= end:
+        raise ValueError("--since must be before --until")
+    return start, end
 
 
 def _default_db_path() -> Path:
@@ -327,10 +350,21 @@ def cli_main(argv: list[str] | None = None) -> int:
     ida.add_argument("--from-node", default="", help="Optional start principal ID to compute shortest escalation paths")
     ida.add_argument("--output", default="", help="Write JSON report to this path")
 
-    pr = sub.add_parser("purple-report", help="Correlate authorized test executions with SIEM alerts and export ATT&CK Navigator coverage")
-    pr.add_argument("--tests", required=True, help="JSON file of executed authorized tests")
-    pr.add_argument("--alerts", required=True, help="JSON file of observed SIEM/Wazuh alerts")
+    pr = sub.add_parser("purple-report", help="Check which of your authorized tests the SIEM detected; export an ATT&CK Navigator layer")
+    pr.add_argument("--tests", default="", help="JSON list of executed tests, or the NDJSON from `assess --record` "
+                    "(default: OniOps' own assessment history in the --since window)")
+    pr.add_argument("--alerts", default="", help="Alerts exported from any SIEM (JSON, NDJSON or CSV) instead of "
+                    "querying the SIEM configured in integrations.siem")
+    pr.add_argument("--since", default="24h", help="Start of the window: 90m, 24h, 7d or an ISO time (default 24h)")
+    pr.add_argument("--until", default="", help="End of the window (default now)")
+    pr.add_argument("--window", type=float, default=15.0, help="Minutes after a test ends in which an alert still counts")
+    pr.add_argument("--no-host-match", action="store_true", help="Match by technique and time only, not host")
     pr.add_argument("--navigator", default="", help="Optional output path for ATT&CK Navigator JSON layer")
+    pr.add_argument("--output", default="", help="Write the JSON report to this path")
+    pr.add_argument("--db", default="", help="Path to oniops.sqlite (for the assessment history)")
+
+    sc = sub.add_parser("siem-check", help="Test the SIEM connection in integrations.siem (reads the last 24 h of alerts)")
+    sc.add_argument("--json", action="store_true", help="Output JSON")
 
     ma = sub.add_parser("mcp-audit", help="Connect to an authorized live HTTP MCP server and audit tools/resources for poisoning and rug-pull drift")
     ma.add_argument("url", help="Target MCP HTTP JSON-RPC endpoint URL")
@@ -872,15 +906,52 @@ def _dispatch(ns, parser) -> int:
         return 0
 
     if ns.cmd == "purple-report":
-        from .purple_team import evaluate_purple_coverage, export_navigator_layer
-        tests_data = json.loads(Path(ns.tests).expanduser().read_text(encoding="utf-8"))
-        alerts_data = json.loads(Path(ns.alerts).expanduser().read_text(encoding="utf-8"))
-        cov = evaluate_purple_coverage(tests_data, alerts_data)
+        from .purple_team import evaluate_purple_coverage, export_navigator_layer, load_tests_file, tests_from_history
+        from .siem import SIEMError, SIEMSettings, get_connector, load_alert_file
+        try:
+            since, until = _parse_window(ns.since, ns.until)
+            if ns.tests:
+                tests_data = load_tests_file(ns.tests)
+            else:
+                tests_data = tests_from_history(Path(ns.db) if ns.db else _default_db_path(), since, until)
+            if ns.alerts:
+                alerts_data = load_alert_file(ns.alerts)
+                source = f"file {ns.alerts}"
+            else:
+                settings = SIEMSettings.from_config(get_config())
+                alerts_data = get_connector(settings).fetch_alerts(since, until)
+                source = f"{settings.type} {settings.url or settings.path}".strip()
+        except (SIEMError, ValueError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        cov = evaluate_purple_coverage(tests_data, alerts_data, window_minutes=ns.window,
+                                       match_hosts=not ns.no_host_match)
+        cov["window"] = {"since": since.isoformat(timespec="seconds"), "until": until.isoformat(timespec="seconds")}
+        cov["alert_source"] = source
+        if not tests_data:
+            print("note: no executed tests in this window (run an assessment, or pass --tests)", file=sys.stderr)
         if ns.navigator:
             layer = export_navigator_layer(cov)
             Path(ns.navigator).expanduser().write_text(json.dumps(layer, indent=2) + "\n", encoding="utf-8")
-        print(json.dumps(cov, indent=2))
+        serialized = json.dumps(cov, indent=2)
+        if ns.output:
+            Path(ns.output).expanduser().write_text(serialized + "\n", encoding="utf-8")
+        print(serialized)
         return 0
+
+    if ns.cmd == "siem-check":
+        from .siem import SIEMError, SIEMSettings, get_connector
+        settings = SIEMSettings.from_config(get_config())
+        try:
+            res = {**settings.describe(), **get_connector(settings).test()}
+        except SIEMError as exc:
+            res = {**settings.describe(), "ok": False, "error": str(exc)}
+        if ns.json:
+            print(json.dumps(res, indent=2))
+        else:
+            for k, v in res.items():
+                print(f"{k:24} {v}")
+        return 0 if res.get("ok") else 1
 
     if ns.cmd == "mcp-audit":
         from .mcp_client import audit_live_mcp_server

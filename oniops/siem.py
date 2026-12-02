@@ -1,0 +1,458 @@
+"""SIEM connectors for purple-team checks.
+
+A connector pulls the alerts a SIEM raised in a time window and turns each one
+into the same small dictionary, so ``purple_team.evaluate_purple_coverage`` can
+match them against the tests OniOps ran. Supported:
+
+- ``wazuh``       Wazuh indexer (OpenSearch API, ``wazuh-alerts-*``)
+- ``opensearch``  any OpenSearch index (ECS field names by default)
+- ``elastic``     Elasticsearch / Elastic Security (ECS + ``kibana.alert.*``)
+- ``splunk``      Splunk REST export API (Splunk ES notables by default)
+- ``sentinel``    Microsoft Sentinel via the Log Analytics query API
+- ``file``        a JSON, NDJSON or CSV export from any other SIEM
+
+Field names can be overridden per key with ``field_map`` in config, so a SIEM
+with its own schema still works. Connectors only read; they never write to the
+SIEM. Credentials are read from environment variables named in config and are
+never returned or logged.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import requests
+
+_TECH_RE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b", re.I)
+
+# Candidate fields per normalised key, tried in order (dotted paths).
+_FIELDS: dict[str, dict[str, list[str]]] = {
+    "wazuh": {
+        "time": ["timestamp", "@timestamp"],
+        "techniques": ["rule.mitre.id"],
+        "tactics": ["rule.mitre.tactic"],
+        "rule_id": ["rule.id"],
+        "rule_name": ["rule.description"],
+        "level": ["rule.level"],
+        "host": ["agent.name"],
+        "host_ip": ["agent.ip"],
+        "src_ip": ["data.srcip", "data.src_ip"],
+        "dst_ip": ["data.dstip", "data.dest_ip"],
+        "id": ["id", "_id"],
+    },
+    "ecs": {
+        "time": ["@timestamp", "timestamp"],
+        "techniques": ["kibana.alert.rule.threat.technique.subtechnique.id",
+                       "kibana.alert.rule.threat.technique.id",
+                       "threat.technique.subtechnique.id", "threat.technique.id"],
+        "tactics": ["kibana.alert.rule.threat.tactic.name", "threat.tactic.name"],
+        "rule_id": ["kibana.alert.rule.rule_id", "kibana.alert.rule.uuid", "rule.id"],
+        "rule_name": ["kibana.alert.rule.name", "rule.name", "message"],
+        "level": ["kibana.alert.severity", "event.severity", "log.level"],
+        "host": ["host.name", "host.hostname"],
+        "host_ip": ["host.ip"],
+        "src_ip": ["source.ip"],
+        "dst_ip": ["destination.ip"],
+        "id": ["_id", "event.id"],
+    },
+    "splunk": {
+        "time": ["_time"],
+        "techniques": ["annotations.mitre_attack", "annotations.mitre_attack.mitre_technique_id",
+                       "mitre_technique_id", "technique_id"],
+        "tactics": ["annotations.mitre_attack.mitre_tactic", "mitre_tactic"],
+        "rule_id": ["search_name", "source", "rule_id"],
+        "rule_name": ["rule_name", "search_name", "rule_title"],
+        "level": ["urgency", "severity"],
+        "host": ["dest", "host"],
+        "host_ip": ["dest_ip"],
+        "src_ip": ["src", "src_ip"],
+        "dst_ip": ["dest_ip", "dest"],
+        "id": ["event_id", "_cd"],
+    },
+    "sentinel": {
+        "time": ["TimeGenerated"],
+        "techniques": ["Techniques"],
+        "tactics": ["Tactics"],
+        "rule_id": ["AlertType", "SystemAlertId"],
+        "rule_name": ["AlertName", "DisplayName"],
+        "level": ["AlertSeverity"],
+        "host": ["CompromisedEntity"],
+        "host_ip": ["HostIp"],
+        "src_ip": ["SourceIp"],
+        "dst_ip": ["DestinationIp"],
+        "id": ["SystemAlertId"],
+    },
+}
+_FIELDS["file"] = {k: list(dict.fromkeys(_FIELDS["wazuh"][k] + _FIELDS["ecs"][k] + [k]))
+                   for k in _FIELDS["wazuh"]}
+_FIELDS["file"]["techniques"] += ["technique", "mitre_id", "mitre"]
+_FIELDS["file"]["rule_id"] += ["rule"]
+_FIELDS["file"]["host"] += ["agent", "hostname"]
+
+_TYPE_SCHEMA = {"wazuh": "wazuh", "opensearch": "ecs", "elastic": "ecs", "splunk": "splunk",
+                "sentinel": "sentinel", "file": "file"}
+_DEFAULT_INDEX = {"wazuh": "wazuh-alerts-*", "opensearch": "*", "elastic": ".alerts-security.alerts-*",
+                  "splunk": "notable", "sentinel": "SecurityAlert"}
+SIEM_TYPES = tuple(_TYPE_SCHEMA)
+
+
+class SIEMError(Exception):
+    """The SIEM could not be queried (config, network, auth or query error)."""
+
+
+@dataclass
+class SIEMSettings:
+    type: str = ""
+    url: str = ""
+    index: str = ""
+    username: str = ""
+    password_env: str = "ONIOPS_SIEM_PASSWORD"
+    token_env: str = "ONIOPS_SIEM_TOKEN"
+    workspace_id: str = ""
+    path: str = ""
+    query: str = ""
+    verify_tls: Any = True
+    timeout: int = 30
+    max_alerts: int = 2000
+    field_map: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_config(cls, cfg: Any) -> SIEMSettings:
+        raw = ((getattr(cfg, "integrations", None) or {}).get("siem") or {}) if cfg is not None else {}
+        return cls.from_dict(raw)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> SIEMSettings:
+        raw = dict(raw or {})
+        s = cls(
+            type=str(raw.get("type") or "").strip().lower(),
+            url=str(raw.get("url") or "").strip().rstrip("/"),
+            index=str(raw.get("index") or "").strip(),
+            username=str(raw.get("username") or "").strip(),
+            password_env=str(raw.get("password_env") or "ONIOPS_SIEM_PASSWORD"),
+            token_env=str(raw.get("token_env") or "ONIOPS_SIEM_TOKEN"),
+            workspace_id=str(raw.get("workspace_id") or "").strip(),
+            path=str(raw.get("path") or "").strip(),
+            query=str(raw.get("query") or "").strip(),
+            verify_tls=raw.get("verify_tls", True),
+            timeout=int(raw.get("timeout", 30)),
+            max_alerts=max(1, min(int(raw.get("max_alerts", 2000)), 20000)),
+            field_map=dict(raw.get("field_map") or {}),
+        )
+        if raw.get("enabled") is False:
+            s.type = ""
+        return s
+
+    @property
+    def configured(self) -> bool:
+        return self.type in _TYPE_SCHEMA
+
+    def describe(self) -> dict[str, Any]:
+        """Settings safe to show in the UI (no secrets, no credential values)."""
+        return {
+            "configured": self.configured,
+            "type": self.type,
+            "url": self.url,
+            "index": self.index or _DEFAULT_INDEX.get(self.type, ""),
+            "path": self.path,
+            "auth": ("token" if os.getenv(self.token_env) else
+                     "basic" if self.username and os.getenv(self.password_env) else "none"),
+            "verify_tls": bool(self.verify_tls),
+        }
+
+
+# ── helpers ──────────────────────────────────────────────────────────────
+
+def _dig(doc: Any, dotted: str) -> Any:
+    """Follow a dotted path through nested dicts, lists and flattened dotted keys
+    (Elastic alerts store e.g. ``"kibana.alert.rule.threat": [...]`` as one key)."""
+    if not dotted:
+        return doc
+    if isinstance(doc, list):
+        vals = [_dig(x, dotted) for x in doc]
+        vals = [v for v in vals if v not in (None, "", [])]
+        return vals or None
+    if not isinstance(doc, dict):
+        return None
+    parts = dotted.split(".")
+    for i in range(len(parts), 0, -1):
+        key = ".".join(parts[:i])
+        if key in doc:
+            found = _dig(doc[key], ".".join(parts[i:]))
+            if found not in (None, "", []):
+                return found
+    return None
+
+
+def _flat(v: Any) -> list[str]:
+    if v is None:
+        return []
+    if isinstance(v, (list, tuple, set)):
+        out: list[str] = []
+        for x in v:
+            out.extend(_flat(x))
+        return out
+    if isinstance(v, str) and v.strip().startswith("["):
+        try:
+            return _flat(json.loads(v))
+        except ValueError:
+            pass
+    return [str(v)]
+
+
+def parse_time(v: Any) -> datetime | None:
+    """Parse ISO-8601, epoch seconds/ms or Splunk-style times to aware UTC."""
+    if v in (None, ""):
+        return None
+    if isinstance(v, datetime):
+        return v if v.tzinfo else v.replace(tzinfo=timezone.utc)
+    if isinstance(v, (int, float)) or (isinstance(v, str) and re.fullmatch(r"\d{9,13}(\.\d+)?", v.strip())):
+        f = float(v)
+        if f > 1e11:
+            f /= 1000.0
+        return datetime.fromtimestamp(f, tz=timezone.utc)
+    s = str(v).strip().replace("Z", "+00:00")
+    s = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", s)        # +0530 -> +05:30
+    s = re.sub(r"(\.\d{6})\d+", r"\1", s)                   # nanoseconds
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def normalise_alert(doc: dict[str, Any], schema: str = "file",
+                    field_map: dict[str, Any] | None = None, source: str = "") -> dict[str, Any]:
+    """Turn one SIEM document into OniOps' alert shape."""
+    fields = {k: list(v) for k, v in _FIELDS.get(schema, _FIELDS["file"]).items()}
+    for k, v in (field_map or {}).items():
+        fields[k] = [v] if isinstance(v, str) else list(v)
+
+    def first(key: str) -> Any:
+        for f in fields.get(key, []):
+            v = _dig(doc, f)
+            if v not in (None, "", []):
+                return v
+        return None
+
+    techs: list[str] = []
+    for f in fields.get("techniques", []):
+        for item in _flat(_dig(doc, f)):
+            techs.extend(m.upper() for m in _TECH_RE.findall(item))
+    techs = list(dict.fromkeys(techs))
+    ts = parse_time(first("time"))
+
+    def one(key: str) -> str:
+        vals = _flat(first(key))
+        return vals[0] if vals else ""
+
+    return {
+        "id": one("id"),
+        "timestamp": _iso(ts) if ts else "",
+        "techniques": techs,
+        "technique": techs[0] if techs else "",
+        "tactics": list(dict.fromkeys(_flat(first("tactics")))),
+        "rule_id": one("rule_id"),
+        "rule_name": one("rule_name")[:300],
+        "level": one("level"),
+        "host": one("host"),
+        "host_ip": one("host_ip"),
+        "src_ip": one("src_ip"),
+        "dst_ip": one("dst_ip"),
+        "source": source or schema,
+    }
+
+
+# ── connectors ───────────────────────────────────────────────────────────
+
+class SIEMConnector:
+    def __init__(self, settings: SIEMSettings) -> None:
+        self.s = settings
+        self.schema = _TYPE_SCHEMA.get(settings.type, "file")
+
+    def _auth_headers(self) -> tuple[dict[str, str], tuple[str, str] | None]:
+        tok = os.getenv(self.s.token_env, "")
+        if tok:
+            return {"Authorization": f"Bearer {tok}"}, None
+        if self.s.username:
+            return {}, (self.s.username, os.getenv(self.s.password_env, ""))
+        return {}, None
+
+    def _verify(self) -> Any:
+        v = self.s.verify_tls
+        if isinstance(v, str) and v.lower() in ("false", "0", "no"):
+            return False
+        return v
+
+    def _http(self, method: str, url: str, **kw: Any) -> requests.Response:
+        headers, auth = self._auth_headers()
+        headers.update(kw.pop("headers", {}))
+        try:
+            resp = requests.request(method, url, headers=headers, auth=auth, timeout=self.s.timeout,
+                                    verify=self._verify(), allow_redirects=False, **kw)
+        except requests.RequestException as exc:
+            raise SIEMError(f"{self.s.type}: cannot reach {url.split('?')[0]}: {type(exc).__name__}") from exc
+        if resp.status_code >= 400:
+            reason = ""
+            try:
+                body = resp.json()
+                err = body.get("error") if isinstance(body, dict) else None
+                reason = (err.get("reason") or err.get("type") if isinstance(err, dict) else str(err or ""))
+            except ValueError:
+                reason = resp.text[:200]
+            raise SIEMError(f"{self.s.type}: HTTP {resp.status_code} {str(reason)[:300]}".strip())
+        return resp
+
+    def fetch_alerts(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        raise NotImplementedError
+
+    def test(self) -> dict[str, Any]:
+        end = datetime.now(timezone.utc)
+        alerts = self.fetch_alerts(end - timedelta(hours=24), end)
+        with_tech = sum(1 for a in alerts if a["techniques"])
+        return {"ok": True, "type": self.s.type, "alerts_last_24h": len(alerts),
+                "with_attack_technique": with_tech, "capped": len(alerts) >= self.s.max_alerts}
+
+
+class SearchIndexConnector(SIEMConnector):
+    """Elasticsearch / OpenSearch / Wazuh indexer ``_search`` with ``search_after`` paging."""
+
+    def _indices(self, start: datetime, end: datetime) -> str:
+        idx = self.s.index or _DEFAULT_INDEX[self.s.type]
+        # Wazuh writes one index per day; naming only the days in the window keeps
+        # the query light on small single-node indexers.
+        if self.s.type == "wazuh" and idx == "wazuh-alerts-*" and (end - start) <= timedelta(days=31):
+            days, d = [], start.astimezone(timezone.utc).date()
+            while d <= end.astimezone(timezone.utc).date():
+                days.append(f"wazuh-alerts-4.x-{d.strftime('%Y.%m.%d')}")
+                d += timedelta(days=1)
+            idx = ",".join(days)
+        return idx
+
+    def fetch_alerts(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        if not self.s.url:
+            raise SIEMError(f"{self.s.type}: integrations.siem.url is not set")
+        time_field = (self.s.field_map.get("time") if isinstance(self.s.field_map.get("time"), str)
+                      else _FIELDS[self.schema]["time"][0])
+        must: list[dict[str, Any]] = [{"range": {time_field: {"gte": _iso(start), "lte": _iso(end)}}}]
+        if self.s.query:
+            must.append({"query_string": {"query": self.s.query}})
+        body: dict[str, Any] = {"size": min(500, self.s.max_alerts), "query": {"bool": {"filter": must}},
+                                "sort": [{time_field: "asc"}], "track_total_hits": False}
+        url = f"{self.s.url}/{self._indices(start, end)}/_search?ignore_unavailable=true&allow_no_indices=true"
+        out: list[dict[str, Any]] = []
+        while len(out) < self.s.max_alerts:
+            hits = (self._http("POST", url, json=body).json().get("hits") or {}).get("hits") or []
+            for h in hits:
+                doc = dict(h.get("_source") or {})
+                doc.setdefault("_id", h.get("_id"))
+                out.append(normalise_alert(doc, self.schema, self.s.field_map, self.s.type))
+            if len(hits) < body["size"] or not hits[-1].get("sort"):
+                break
+            body["search_after"] = hits[-1]["sort"]
+        return out[: self.s.max_alerts]
+
+
+class SplunkConnector(SIEMConnector):
+    def fetch_alerts(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        if not self.s.url:
+            raise SIEMError("splunk: integrations.siem.url is not set (management port, e.g. https://splunk:8089)")
+        base = self.s.query or f"search index={self.s.index or _DEFAULT_INDEX['splunk']}"
+        if not base.lstrip().startswith(("search ", "|")):
+            base = "search " + base
+        spl = f"{base} | head {self.s.max_alerts}"
+        resp = self._http("POST", f"{self.s.url}/services/search/jobs/export",
+                          data={"search": spl, "output_mode": "json",
+                                "earliest_time": f"{start.timestamp():.0f}", "latest_time": f"{end.timestamp():.0f}"})
+        out: list[dict[str, Any]] = []
+        for line in resp.text.splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            res = row.get("result") if isinstance(row, dict) else None
+            if isinstance(res, dict):
+                out.append(normalise_alert(res, "splunk", self.s.field_map, "splunk"))
+        return out[: self.s.max_alerts]
+
+
+class SentinelConnector(SIEMConnector):
+    def fetch_alerts(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        if not self.s.workspace_id:
+            raise SIEMError("sentinel: integrations.siem.workspace_id is not set")
+        if not os.getenv(self.s.token_env):
+            raise SIEMError(f"sentinel: put a Log Analytics bearer token in {self.s.token_env} "
+                            "(e.g. az account get-access-token --resource https://api.loganalytics.io)")
+        table = self.s.index or _DEFAULT_INDEX["sentinel"]
+        kql = self.s.query or f"{table} | sort by TimeGenerated asc | take {self.s.max_alerts}"
+        url = (self.s.url or "https://api.loganalytics.io") + f"/v1/workspaces/{self.s.workspace_id}/query"
+        data = self._http("POST", url, json={"query": kql, "timespan": f"{_iso(start)}/{_iso(end)}"}).json()
+        out: list[dict[str, Any]] = []
+        for table_data in data.get("tables") or []:
+            cols = [c.get("name") for c in table_data.get("columns") or []]
+            for row in table_data.get("rows") or []:
+                out.append(normalise_alert(dict(zip(cols, row, strict=False)), "sentinel",
+                                           self.s.field_map, "sentinel"))
+        return out[: self.s.max_alerts]
+
+
+class FileConnector(SIEMConnector):
+    def fetch_alerts(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        if not self.s.path:
+            raise SIEMError("file: integrations.siem.path is not set")
+        return [a for a in load_alert_file(self.s.path, self.s.field_map)
+                if not a["timestamp"] or start <= (parse_time(a["timestamp"]) or start) <= end][: self.s.max_alerts]
+
+
+def load_alert_file(path: str | Path, field_map: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Read alerts exported from any SIEM as JSON (list or {hits/results}), NDJSON or CSV."""
+    p = Path(path).expanduser()
+    text = p.read_text(encoding="utf-8")
+    docs: list[dict[str, Any]] = []
+    if p.suffix.lower() == ".csv":
+        docs = [dict(r) for r in csv.DictReader(text.splitlines())]
+    else:
+        try:
+            data = json.loads(text)
+            if isinstance(data, dict):
+                if isinstance(data.get("hits"), dict):
+                    data = data["hits"].get("hits") or []
+                else:
+                    data = next((data[k] for k in ("results", "alerts", "data")
+                                 if isinstance(data.get(k), list)), [data])
+            docs = [(d.get("_source") or d) if isinstance(d, dict) else {} for d in data or []]
+        except ValueError:
+            for line in text.splitlines():
+                line = line.strip()
+                if line:
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(d, dict):
+                        docs.append(d.get("result") or d.get("_source") or d)
+    return [normalise_alert(d, "file", field_map, "file") for d in docs if isinstance(d, dict)]
+
+
+def get_connector(settings: SIEMSettings) -> SIEMConnector:
+    if not settings.configured:
+        raise SIEMError("No SIEM configured: set integrations.siem.type in config.yaml "
+                        f"(one of: {', '.join(SIEM_TYPES)}).")
+    if settings.type in ("wazuh", "opensearch", "elastic"):
+        return SearchIndexConnector(settings)
+    if settings.type == "splunk":
+        return SplunkConnector(settings)
+    if settings.type == "sentinel":
+        return SentinelConnector(settings)
+    return FileConnector(settings)

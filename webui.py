@@ -1409,6 +1409,57 @@ def api_purple_evaluate():
     return jsonify(cov)
 
 
+@app.route("/api/purple/siem")
+def api_purple_siem():
+    """Which SIEM is configured (never returns credentials)."""
+    from oniops.siem import SIEMSettings
+    return jsonify(SIEMSettings.from_config(cfg).describe())
+
+
+@app.route("/api/purple/siem/test", methods=["POST"])
+def api_purple_siem_test():
+    """Read the last 24 h of alerts from the configured SIEM to prove the connection."""
+    from oniops.siem import SIEMError, SIEMSettings, get_connector
+    settings = SIEMSettings.from_config(cfg)
+    try:
+        return jsonify({**settings.describe(), **get_connector(settings).test()})
+    except SIEMError as exc:
+        return jsonify({**settings.describe(), "ok": False, "error": str(exc)})
+
+
+@app.route("/api/purple/run", methods=["POST"])
+def api_purple_run():
+    """Match OniOps' own recent assessments (or posted tests) with alerts from the configured SIEM."""
+    from datetime import timedelta
+
+    from oniops.charts import render_purple_coverage_svg
+    from oniops.purple_team import evaluate_purple_coverage, export_navigator_layer, tests_from_history
+    from oniops.siem import SIEMError, SIEMSettings, get_connector
+
+    body = request.get_json(silent=True) or {}
+    try:
+        hours = max(0.25, min(float(body.get("hours") or 24), 24 * 31))
+        window = max(1.0, min(float(body.get("window_minutes") or 15), 24 * 60))
+    except (TypeError, ValueError):
+        return jsonify({"error": "hours and window_minutes must be numbers"}), 400
+    until = datetime.now(timezone.utc)
+    since = until - timedelta(hours=hours)
+    tests = body.get("tests") if isinstance(body.get("tests"), list) else tests_from_history(DB_PATH, since, until)
+    settings = SIEMSettings.from_config(cfg)
+    try:
+        alerts = get_connector(settings).fetch_alerts(since, until)
+    except SIEMError as exc:
+        return jsonify({"error": str(exc)}), 502
+    cov = evaluate_purple_coverage(tests, alerts, window_minutes=window,
+                                   match_hosts=not bool(body.get("no_host_match")))
+    cov["window"] = {"since": since.isoformat(timespec="seconds"), "until": until.isoformat(timespec="seconds")}
+    cov["alert_source"] = settings.type
+    cov["coverage_svg"] = render_purple_coverage_svg(cov["detected"], cov["missed"])
+    cov["navigator_layer"] = export_navigator_layer(cov)
+    emit_event("PURPLE", "ok", f"Purple-team check vs {settings.type}: {cov['detected']}/{cov['total_tests']} detected")
+    return jsonify(cov)
+
+
 @app.route("/api/triage/gate")
 def api_triage_gate():
     """Run the 7-Question Triage Gate and VRT (P1-P5) mapping across stored ledger findings."""
