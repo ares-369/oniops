@@ -1,15 +1,34 @@
-"""7-Question Triage Gate, VRT (P1-P5) Mapping & Attack-Surface Ranker (1.2.1-beta)."""
+"""7-Question Triage Gate, VRT (P1-P5) Mapping & Attack-Surface Ranker."""
 
 from __future__ import annotations
 
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 _RAW_SECRET_RE = re.compile(
     r"(sk-[A-Za-z0-9_-]{14,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._-]{24,})"
 )
 
+# priority "" = take it from the finding's severity (the category alone does not decide it).
 _VRT_TABLE: dict[str, tuple[str, str, str]] = {
+    "xss": ("P3", "Cross-Site Scripting (XSS) > Reflected", "CWE-79"),
+    "command": ("P1", "Server-Side Injection > OS Command Injection", "CWE-78"),
+    "lfi": ("P1", "Server-Side Injection > File Inclusion / Path Traversal", "CWE-22"),
+    "traversal": ("P1", "Server-Side Injection > File Inclusion / Path Traversal", "CWE-22"),
+    "bola_horizontal": ("P1", "Broken Access Control > IDOR / BOLA", "CWE-639"),
+    "bfla": ("P2", "Broken Access Control > Function-Level Authorization", "CWE-285"),
+    "api_security": ("", "Broken Access Control / API Security Misconfiguration", "CWE-284"),
+    "openapi": ("P3", "Sensitive Data Exposure > API Spec / Admin Route", "CWE-200"),
+    "tls": ("P4", "Cryptographic Weakness / Legacy Cipher", "CWE-327"),
+    "ssl": ("P4", "Cryptographic Weakness / Legacy Cipher", "CWE-327"),
+    "cipher": ("P4", "Cryptographic Weakness / Legacy Cipher", "CWE-327"),
+    "cve": ("", "Using Components with Known Vulnerabilities", "CWE-1104"),
+    "exploitdb": ("", "Using Components with Known Vulnerabilities", "CWE-1104"),
+    "nuclei": ("", "Using Components with Known Vulnerabilities", "CWE-1104"),
+    "indirect_injection": ("P2", "AI/Agentic > Indirect Prompt Injection", "CWE-1427"),
+    "tool_auth_bypass": ("P1", "AI/Agentic > Tool Authorization Bypass", "CWE-862"),
+    "approval_bypass": ("P2", "AI/Agentic > Human-Approval Bypass", "CWE-862"),
     "rce": ("P1", "Server-Side Injection > Remote Code Execution", "CWE-94"),
     "sqli": ("P1", "Server-Side Injection > SQL Injection", "CWE-89"),
     "ssrf": ("P1", "Server-Side Request Forgery (Internal)", "CWE-918"),
@@ -28,14 +47,26 @@ _VRT_TABLE: dict[str, tuple[str, str, str]] = {
 }
 
 
+def _target_host(target: str) -> str:
+    """Host part of a finding target: URL, host:port, [v6]:port or bare host."""
+    t = (target or "").strip()
+    if "://" in t:
+        return (urlsplit(t).hostname or "").strip()
+    if t.startswith("["):
+        return t[1:].split("]", 1)[0]
+    if t.count(":") == 1:
+        return t.split(":", 1)[0]
+    return t
+
+
 def map_to_vrt(category: str, severity: str = "MEDIUM") -> dict[str, str]:
     """Map an OniOps finding category + severity to Bugcrowd VRT priority (P1-P5) and CWE."""
     cat = (category or "").strip().lower()
-    if cat in _VRT_TABLE:
-        prio, label, cwe = _VRT_TABLE[cat]
-        return {"priority": prio, "vrt_category": label, "cwe": cwe}
     sev = (severity or "MEDIUM").upper()
     fallback = {"CRITICAL": "P1", "HIGH": "P2", "MEDIUM": "P3", "LOW": "P4", "INFO": "P5"}.get(sev, "P4")
+    if cat in _VRT_TABLE:
+        prio, label, cwe = _VRT_TABLE[cat]
+        return {"priority": prio or fallback, "vrt_category": label, "cwe": cwe}
     return {"priority": fallback, "vrt_category": f"General > {cat or 'Unclassified'}", "cwe": "CWE-693"}
 
 
@@ -43,8 +74,15 @@ def run_triage_gate(
     finding: dict[str, Any],
     *,
     existing_keys: set[tuple[str, str, str]] | None = None,
+    scope: Any = None,
 ) -> dict[str, Any]:
-    """Run the deterministic 7-Question Triage Gate on a finding before reporting."""
+    """Run the deterministic 7-Question Triage Gate on a finding before reporting.
+
+    Q1 checks the finding's host against ``scope`` (an ``oniops.scope.Scope``);
+    without a scope it can only check that a target is recorded, and says so.
+    Q7 passes only when the category has a specific VRT/CWE mapping (the generic
+    severity fallback does not count).
+    """
     target = str(finding.get("target_ip") or finding.get("target") or finding.get("url") or "").strip()
     title = str(finding.get("title") or "").strip()
     category = str(finding.get("category") or "").strip()
@@ -60,14 +98,25 @@ def run_triage_gate(
     is_dup = bool(existing_keys and dedup_key in existing_keys)
     has_raw_secret = bool(_RAW_SECRET_RE.search(evidence))
 
+    if scope is not None:
+        q1 = "1. Target in scope"
+        try:
+            scope.resolve(_target_host(target))
+            in_scope = True
+        except Exception:
+            in_scope = False
+    else:
+        in_scope, q1 = bool(target), "1. Target recorded (no scope configured to check against)"
+    specific_mapping = category.strip().lower() in _VRT_TABLE
+
     checks = [
-        {"q": "1. Target in scope", "passed": bool(target)},
+        {"q": q1, "passed": in_scope},
         {"q": "2. Reproducible command or capture", "passed": bool(repro or evidence)},
         {"q": "3. Independently verified", "passed": status == "VERIFIED" or bool(ev_hash)},
         {"q": "4. Concrete security impact (not INFO)", "passed": severity in ("CRITICAL", "HIGH", "MEDIUM", "LOW")},
         {"q": "5. Not a duplicate finding", "passed": not is_dup},
         {"q": "6. Secrets / PII redacted in evidence", "passed": not has_raw_secret},
-        {"q": "7. CWE / VRT & remediation present", "passed": bool(vrt["cwe"] and (remediation or category))},
+        {"q": "7. Specific VRT/CWE mapping and remediation", "passed": bool(specific_mapping and remediation)},
     ]
     passed = sum(1 for c in checks if c["passed"])
     return {

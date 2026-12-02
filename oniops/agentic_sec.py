@@ -1,4 +1,4 @@
-"""Agentic AI security assessment (Milestone 0.7.0 — B1).
+"""Agentic AI security assessment.
 
 Assesses AI agents for tool/permission exposure, indirect prompt injection,
 tool-authorization bypass, human-in-the-loop (HITL) approval bypass, and

@@ -1,4 +1,4 @@
-"""MCP (Model Context Protocol) security assessment (Milestone 0.7.0 — B2).
+"""MCP (Model Context Protocol) security assessment.
 
 Audits MCP tool descriptions for poisoning/shadowing/rug-pull mutations,
 evaluates MCP server trust & permission scope configurations, and runs safe

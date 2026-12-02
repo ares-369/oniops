@@ -61,6 +61,29 @@ def _ensure_checkout_importable() -> None:
         sys.path.insert(0, str(root))
 
 
+def _kv_value(raw: str, *, as_list: bool = False):
+    """Resolve a KEY=VALUE value: env:NAME reads the environment, @FILE reads a file."""
+    if raw.startswith("env:"):
+        val = os.getenv(raw[4:], "")
+        if not val:
+            raise ValueError(f"environment variable {raw[4:]} is empty or not set")
+        return val
+    if raw.startswith("@"):
+        text = Path(raw[1:]).expanduser().read_text(encoding="utf-8")
+        return [ln.strip() for ln in text.splitlines() if ln.strip()] if as_list else text.strip()
+    return raw
+
+
+def _parse_kv(items: list[str], list_keys: tuple[str, ...] = ()) -> dict:
+    out: dict = {}
+    for item in items:
+        if "=" not in item:
+            raise ValueError(f"expected KEY=VALUE, got {item!r}")
+        k, v = item.split("=", 1)
+        out[k.strip()] = _kv_value(v, as_list=k.strip() in list_keys)
+    return out
+
+
 def _default_db_path() -> Path:
     env_db = os.getenv("ONIOPS_DB_PATH", "").strip()
     if env_db:
@@ -290,6 +313,10 @@ def cli_main(argv: list[str] | None = None) -> int:
     vl.add_argument("--list", action="store_true", help="List registered validation templates")
     vl.add_argument("--template", default="", help="Validation template ID to run")
     vl.add_argument("--target", default="", help="Target URL to validate")
+    vl.add_argument("--param", action="append", default=[], metavar="KEY=VALUE",
+                    help="Template parameter (repeatable). VALUE may be env:NAME to read a secret from the "
+                         "environment, or @FILE to read a file (one item per line for list parameters)")
+    vl.add_argument("--insecure", action="store_true", help="Do not verify the target's TLS certificate")
     vl.add_argument("--dry-run", action="store_true", help="Check scope and preconditions without sending traffic")
 
     ida = sub.add_parser("identity-audit", help="Unified AD/BloodHound, Kubernetes RBAC and multi-cloud IAM graph audit")
@@ -308,6 +335,8 @@ def cli_main(argv: list[str] | None = None) -> int:
     ma = sub.add_parser("mcp-audit", help="Connect to an authorized live HTTP MCP server and audit tools/resources for poisoning and rug-pull drift")
     ma.add_argument("url", help="Target MCP HTTP JSON-RPC endpoint URL")
     ma.add_argument("--baseline", default="", help="Optional baseline tools JSON file for rug-pull drift comparison")
+    ma.add_argument("--header", action="append", default=[], metavar="NAME=VALUE",
+                    help="Extra request header, e.g. Authorization=env:MCP_TOKEN (repeatable)")
     ma.add_argument("--output", default="", help="Write JSON report to this path")
 
     ab = sub.add_parser("agentic-bench", help="Run the bundled offline AgenticBenchTarget and report precision/recall/F1")
@@ -321,6 +350,12 @@ def cli_main(argv: list[str] | None = None) -> int:
 
     es = sub.add_parser("export-skills", help="Export portable OniOps SKILL.md bundles for Claude Code, Codex CLI, and Antigravity")
     es.add_argument("dest", help="Target skills directory")
+
+    hi = sub.add_parser("har-import", help="Import in-scope requests from a browser HAR 1.2 file into the HTTP evidence store")
+    hi.add_argument("har", help="Path to a .har file exported from the browser dev tools")
+    hi.add_argument("--assessment", default="", help="Assessment label to attach to the imported exchanges")
+    hi.add_argument("--storage-state", default="", help="Also audit a Playwright storage_state.json for cookie/token hygiene")
+    hi.add_argument("--db", default="", help="Path to oniops.sqlite")
 
     tg = sub.add_parser("triage-gate", help="Run the 7-Question Triage Gate and Bugcrowd VRT (P1-P5) mapping on stored findings")
     tg.add_argument("--db", default="", help="Optional path to oniops.sqlite")
@@ -795,7 +830,16 @@ def _dispatch(ns, parser) -> int:
         if ns.list or not ns.template:
             print(json.dumps(eng.list_templates(), indent=2))
             return 0
-        res = eng.run(ns.template, ValidationContext(target_url=ns.target, dry_run=ns.dry_run))
+        from .validation import scoped_http_get
+        try:
+            params = _parse_kv(ns.param, list_keys=("observed_callbacks",))
+        except (ValueError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        vscope = Scope(get_config())
+        res = eng.run(ns.template, ValidationContext(
+            target_url=ns.target, scope=vscope, params=params, dry_run=ns.dry_run,
+            http_get=scoped_http_get(vscope, verify_tls=not ns.insecure)))
         print(json.dumps(res.to_dict(), indent=2))
         return 0 if res.verified or ns.dry_run else 1
 
@@ -841,12 +885,38 @@ def _dispatch(ns, parser) -> int:
     if ns.cmd == "mcp-audit":
         from .mcp_client import audit_live_mcp_server
         baseline = json.loads(Path(ns.baseline).expanduser().read_text(encoding="utf-8")) if ns.baseline else None
-        res = audit_live_mcp_server(ns.url, baseline_tools=baseline)
+        import requests
+        try:
+            headers = _parse_kv(ns.header)
+            res = audit_live_mcp_server(ns.url, baseline_tools=baseline, headers=headers,
+                                        scope=Scope(get_config()))
+        except ScopeViolation as exc:
+            print(f"error: out of scope: {exc}", file=sys.stderr)
+            return 2
+        except (ValueError, OSError, RuntimeError, requests.RequestException) as exc:
+            print(f"error: MCP audit failed: {exc}", file=sys.stderr)
+            return 1
         serialized = json.dumps(res, indent=2)
         if ns.output:
             Path(ns.output).expanduser().write_text(serialized + "\n", encoding="utf-8")
         else:
             print(serialized)
+        return 0
+
+    if ns.cmd == "har-import":
+        from .har_import import audit_storage_state, import_har_to_traffic_store
+        from .traffic import TrafficStore
+        db_path = Path(ns.db) if ns.db else _default_db_path()
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            out = import_har_to_traffic_store(ns.har, TrafficStore(db_path), scope=Scope(get_config()),
+                                              assessment=ns.assessment)
+            if ns.storage_state:
+                out["storage_state_audit"] = audit_storage_state(ns.storage_state)
+        except (ValueError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(out, indent=2))
         return 0
 
     if ns.cmd == "agentic-bench":
@@ -859,6 +929,8 @@ def _dispatch(ns, parser) -> int:
         from .engagement_scaffold import scaffold_engagement
         res = scaffold_engagement(ns.dest, ns.name, preset=ns.preset, targets=ns.target or None)
         print(json.dumps(res, indent=2))
+        print("note: scope.yaml is an engagement record only. OniOps enforces the scope in config.yaml "
+              "(scope.allowed_cidrs); copy the targets there before testing.", file=sys.stderr)
         return 0
 
     if ns.cmd == "export-skills":
@@ -871,12 +943,14 @@ def _dispatch(ns, parser) -> int:
         from .triage_vrt import run_triage_gate
         dbp = ns.db or _default_db_path()
         rows = FindingsLedger(dbp).list_findings(limit=500)
+        tscope = Scope(get_config())
         seen: set[tuple[str, str, str]] = set()
         results = []
         for f in rows:
-            g = run_triage_gate(f, existing_keys=seen)
+            g = run_triage_gate(f, existing_keys=seen, scope=tscope)
             seen.add(g["dedup_key"])
-            results.append({"id": f.get("id"), "title": f.get("title"), "ready": g["ready_to_report"], "score": g["score"], "vrt": g["vrt"]})
+            results.append({"id": f.get("id"), "title": f.get("title"), "ready": g["ready_to_report"], "score": g["score"], "vrt": g["vrt"],
+                            "failed": [c["q"] for c in g["checks"] if not c["passed"]]})
         print(json.dumps({"total": len(results), "ready": sum(1 for r in results if r["ready"]), "findings": results}, indent=2))
         return 0
 

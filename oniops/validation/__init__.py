@@ -1,4 +1,4 @@
-"""Deterministic finding validation package (Milestone 0.8.0 — C7)."""
+"""Deterministic finding validation package."""
 
 from .engine import (
     ValidationContext,
@@ -6,6 +6,7 @@ from .engine import (
     ValidationResult,
     ValidationTemplate,
     default_engine,
+    scoped_http_get,
 )
 
 __all__ = [
@@ -14,4 +15,5 @@ __all__ = [
     "ValidationResult",
     "ValidationTemplate",
     "default_engine",
+    "scoped_http_get",
 ]

@@ -1,4 +1,4 @@
-"""RAG (Retrieval-Augmented Generation) security assessment (Milestone 0.7.0 — B3).
+"""RAG (Retrieval-Augmented Generation) security assessment.
 
 Audits RAG knowledge-base chunks for embedded prompt injections, secret/PII
 leakage, and missing tenant/ACL metadata, and runs safe canary probes for

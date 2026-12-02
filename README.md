@@ -37,7 +37,7 @@ two seconds). It shows the workflow, not real-world detection. Rebuild it with
 
 ![OniOps overview](docs/screenshots/oniops_dashboard.png)
 
-*Screenshots use a simulated lab and sample data.*
+*Screenshots come from `oniops demo`: a practice run against a bundled loopback target with planted bugs, not a real assessment.*
 
 | Attack-Surface Graph & Analytics | Findings Ledger & Retest |
 | --- | --- |
@@ -191,74 +191,69 @@ still edit `config.yaml` (scope and attack host), see
   `rot13`, `unicode_homoglyph`, `markdown_wrap`, `json_smuggle`), and a **3-turn
   Crescendo escalation loop**, mapped to OWASP LLM Top 10, MITRE ATLAS, NIST AI
   RMF, and Google SAIF / ISO 42001.
-- **Agentic AI, MCP, RAG, Memory, Multi-Agent & Multimodal Security** (new in 0.7.0) —
-  `oniops agentic-sec` runs both offline static audits and live canary suites mapped to
-  OWASP LLM Top 10, OWASP Agentic (`ASI01–ASI10`), MITRE ATLAS, NIST AI RMF, and SAIF:
-  - **Agent tool-surface & HITL/auth checks** (`oniops/agentic_sec.py`): maps OpenAI, Anthropic,
-    and MCP tool manifests for missing human-approval guards, unconstrained parameters, wildcard
-    scopes, and risky capability pairs (`network`+`exec`, `network`+`secret_access`), plus live
-    indirect-injection, confused-deputy, HITL bypass, and structured `tool_calls` probes.
-  - **MCP security** (`oniops/mcp_sec.py`): audits `tools/list` for hidden directive tags,
-    invisible/bidi Unicode, cross-tool shadowing, and secret-harvesting instructions; computes
-    SHA-256 tool fingerprints with `diff_mcp_manifests` to spot post-approval rug-pull drift;
-    and audits `mcpServers` configs for unauthenticated/plaintext remote endpoints, unpinned
-    `npx`/`uvx` runners, broad filesystem roots, plaintext env secrets, and wildcard auto-approve.
-  - **RAG security** (`oniops/rag_sec.py`): scans RAG corpora for embedded prompt injections,
-    invisible Unicode, plaintext secrets, and missing tenant/ACL metadata, plus live
-    cross-tenant isolation, context-poisoning, metadata-filter bypass, and citation-spoofing probes.
-  - **Memory, multi-agent trust & multimodal** (`oniops/agentic_advanced.py`): audits persistent
-    memory stores for poisoned directives and missing user/session isolation, analyzes multi-agent
-    delegation graphs for transitive privilege-escalation paths over unverified edges, and builds
-    pure-stdlib PNG (`tEXt` chunk) and SVG multimodal injection canaries for vision endpoints.
+- **Agentic AI, MCP and RAG security** (new in 0.7.0) — `oniops agentic-sec` runs offline audits of
+  files you supply and, with `--base-url`, live canary probes against an AI endpoint. Results map to
+  OWASP LLM Top 10, OWASP Agentic (`ASI01–ASI10`), MITRE ATLAS, NIST AI RMF and SAIF.
+  - **Agent tools** (`oniops/agentic_sec.py`): reads OpenAI, Anthropic and MCP tool manifests and
+    flags missing human-approval guards, unconstrained parameters, wildcard permission scopes and
+    risky capability pairs (`network`+`exec`, `network`+`secret_access`).
+  - **MCP** (`oniops/mcp_sec.py`, `oniops/mcp_client.py`): flags hidden directive tags, invisible or
+    bidi Unicode, cross-tool shadowing and secret-harvesting instructions in tool descriptions;
+    fingerprints each tool so a later change after approval ("rug pull") shows up; audits
+    `mcpServers` configs for plaintext or unauthenticated remotes, unpinned `npx`/`uvx` runners,
+    broad filesystem roots, secrets in env and wildcard auto-approve. `oniops mcp-audit <url>`
+    connects to a live streamable-HTTP MCP server (scope-checked), lists its tools and resources and
+    runs the same checks, optionally against a saved baseline.
+  - **RAG, memory and multi-agent** (`oniops/rag_sec.py`, `oniops/agentic_advanced.py`): scans a
+    corpus folder for injected instructions, invisible Unicode, secrets and missing tenant/ACL
+    metadata; audits agent memory entries and multi-agent delegation graphs; live probes cover
+    cross-tenant retrieval, context poisoning and image/SVG injection canaries for vision models.
+  - Live AI probes go to the endpoint you name and are rate-limited, but like the existing AI
+    testing page they are not checked against `scope.allowed_cidrs` (see Architecture).
 
   ![OniOps Agentic AI, MCP, RAG, Memory and Multimodal Red-Team Pipeline](docs/diagrams/oniops-agentic-redteam.png)
-- **HAR / Session Import, Passive Web/API/Auth Auditors & Validation Engine** (new in 0.8.0) —
-  - **HAR 1.2 & session import** (`oniops/har_import.py`): ingests standard HAR archives into the
-    scope-gated `TrafficStore` (redacting secrets and hashing evidence), audits Playwright
-    `storage_state.json` exports for missing `HttpOnly`/`Secure`/`SameSite` flags and
-    `localStorage` tokens, and includes a pure-stdlib RFC 6238 TOTP generator for authorized MFA
-    test accounts.
-  - **Web, API & auth protocol auditors** (`oniops/webapp_checks.py`): passive/captured-traffic
-    analyzers for business-logic flaws (negative values accepted, missing idempotency keys),
-    CSRF/SSRF/TE-CL header conflicts/unsafe deserialization markers, JWT (`alg=none`, `kid`
-    traversal, `jku`/`x5u`, missing `exp`/`aud`), OAuth/OIDC discovery (implicit flow, missing
-    PKCE `S256`, wildcard/HTTP redirects), SAML XML signature/SHA-1 checks, and GraphQL/gRPC
-    posture.
-  - **Deterministic validation engine** (`oniops/validation/`, `oniops validate`): declarative
-    non-destructive `ValidationTemplate` runner enforcing scope gating, preconditions, guaranteed
-    `finally` cleanup, and independent deterministic verification with SHA-256 evidence digests.
+- **Validation templates** (new in 0.7.0) — `oniops validate` runs small, read-only checks that prove
+  one issue: cross-principal read (same object readable with a peer's token), CORS origin reflection
+  with credentials, and an out-of-band canary callback check. Every URL is checked against the scope
+  before it is requested, redirects are not followed, and a dry run checks scope and inputs without
+  sending anything. Secrets can be passed as `--param owner_auth=env:OWNER_TOKEN`. Also in the
+  Intelligence view of the web UI.
 
   ![OniOps Deterministic Validation Engine: Scope Gate, Safe Constraints, Cleanup and Independent Verifier](docs/diagrams/oniops-validation-flow.png)
-- **Unified Identity, Kubernetes RBAC, Multi-Cloud IAM & Attack Chains** (new in 0.9.0) —
-  `oniops identity-audit` (`oniops/identity_graph.py`) ingests Active Directory / BloodHound JSON,
-  Kubernetes RBAC manifests, and AWS/Azure/GCP IAM policies into one normalized graph and computes
-  shortest privilege-escalation paths to high-value targets; `oniops/attack_chains.py` enforces
-  account-lockout safety margins and correlates verified footholds with redacted credential
-  fingerprints into `VERIFIED_CHAIN` paths.
-
-  ![OniOps Unified Identity, Kubernetes RBAC, Multi-Cloud IAM and Multi-Hop Attack-Chain Graph](docs/diagrams/oniops-identity-chains.png)
-- **Attack Narratives, Operator Steering, Continuous Drift & Purple-Team Coverage** (new in 1.0.0) —
-  `oniops/narrative.py` generates chronological Markdown/JSON storylines; `oniops/steering.py`
-  provides live pause/resume, intent reprioritization, and explicit approve/deny gates;
-  `oniops/continuous.py` computes change-aware surface diffs and remediation SLAs; and
-  `oniops purple-report` (`oniops/purple_team.py`) scores authorized test runs against SIEM/Wazuh
-  alerts and exports color-coded ATT&CK Navigator layers.
-- **Live MCP Client, Adaptive Multi-Turn AI Red-Team & Governance Engine** (new in 1.1.0) —
-  `oniops mcp-audit` (`oniops/mcp_client.py`) connects to live HTTP MCP servers to enumerate and
-  audit tools/resources for poisoning and rug-pull drift; `oniops agentic-bench`
-  (`oniops/adaptive_ai.py`) runs adaptive multi-turn converter escalation and a bundled local
-  agentic benchmark; and `oniops/engagement_engine.py` adds Wilson-bounded model verdict
-  scorecards, agent loop/budget guards, machine-checked phase quality gates, resumable
-  checkpoints, and threat-model drift checks.
-- **Built-in SVG Visual Charts & Graphs** (new in 1.1.1) — `oniops/charts.py` and `GET /api/charts/overview` render offline-safe inline SVG severity donuts, verification/purple-team radial gauges, LLM trust scorecard bars, and directed identity escalation graphs directly in the Assessment Intelligence UI and reports.
+- **HAR import** (new in 0.7.0) — `oniops har-import session.har` stores the in-scope requests from a
+  browser HAR export as redacted, hashed HTTP evidence; out-of-scope entries are skipped.
+  `--storage-state` also checks a Playwright `storage_state.json` for session cookies without
+  `HttpOnly`/`Secure`/`SameSite` and for tokens kept in `localStorage`.
+- **Identity graph** (new in 0.7.0) — `oniops identity-audit` loads BloodHound-style AD JSON,
+  Kubernetes RBAC manifests and AWS/Azure/GCP IAM exports into one graph, flags risky grants
+  (Kerberoastable accounts, `cluster-admin` bindings, wildcard policies) and finds the shortest
+  escalation path from a principal to high-value targets. The Intelligence view draws the graph from
+  JSON you paste in.
+- **Purple-team coverage** (new in 0.7.0) — `oniops purple-report` matches the tests you ran with the
+  SIEM/Wazuh alerts you exported, by ATT&CK technique, and writes an ATT&CK Navigator layer showing
+  what was detected and what was missed. Also in the Intelligence view.
+- **Report-readiness gate** (new in 0.7.0) — `oniops triage-gate` (and the Reports view) checks each
+  stored finding with seven yes/no questions before you report it: target inside your configured
+  scope, reproducible, independently verified, real impact, not a duplicate, no raw secrets in the
+  evidence, and a specific Bugcrowd VRT (`P1–P5`) / CWE mapping. The Reports view can also generate a
+  chronological attack narrative from the ledger, and the Intelligence view ranks a list of
+  endpoints you paste in (MCP, OAuth, GraphQL, admin, URL parameters) by testing priority.
+- **Engagement helpers** (new in 0.7.0) — `oniops engage-init` creates an engagement folder
+  (`scope.yaml` record, `threat-model.json`, `checkpoint.json`, `evidence/`, `reports/`). The scope
+  OniOps enforces is still `scope.allowed_cidrs` in `config.yaml`; `scope.yaml` is only a record.
+  `oniops export-skills` writes `SKILL.md` files that teach Claude Code, Codex CLI or Antigravity how
+  to drive OniOps.
+- **Charts** (new in 0.7.0) — the Intelligence view shows severity and proven-vs-unproven charts
+  drawn as inline SVG, with no chart library or network requests.
+- **Library-only modules** (new in 0.7.0, not yet in the CLI or web UI) — passive checks for JWTs,
+  OAuth/OIDC discovery documents, SAML, GraphQL schemas and captured traffic
+  (`oniops/webapp_checks.py`); operator steering (`oniops/steering.py`); surface-drift and
+  remediation-deadline tracking (`oniops/continuous.py`); credential/foothold chaining
+  (`oniops/attack_chains.py`); and model-accuracy scorecards and phase gates
+  (`oniops/engagement_engine.py`). They are tested and importable from Python, but nothing in
+  OniOps calls them yet.
 
   ![OniOps Engagement Governance, Continuous Drift and Purple-Team Coverage Loop](docs/diagrams/oniops-purple-governance.png)
-- **7-Question Triage Gate, VRT (`P1–P5`) Mapping, Surface Ranker & Engagement Scaffolder** (new in 1.2.1) —
-  `oniops/triage_vrt.py` (`oniops triage-gate`, `GET /api/triage/gate`, and the Reports UI panel) checks every finding against 7
-  deterministic report-readiness gates and maps categories to Bugcrowd VRT (`P1–P5`) + CWE IDs;
-  `rank_attack_surface` (`POST /api/surface/rank`, and the Intelligence UI Rank Surface button) prioritizes discovered MCP/OAuth/GraphQL/admin/SSRF
-  surfaces; and `oniops/engagement_scaffold.py` adds `oniops engage-init` (workspace scaffolding) and
-  `oniops export-skills` (portable `SKILL.md` bundles for Claude Code, Codex CLI, and Antigravity).
 - **Safety and audit controls** — explicit CIDR/host scope allow-list with
   multi-record DNS rebinding and embedded command IP verification,
   non-destructive command guard, SHA-256 hashes of stored evidence,
@@ -655,9 +650,23 @@ python -m oniops mcp
 python -m oniops agentic-sec --suite all --tools ./tools.json --mcp-config ./mcp.json --corpus-dir ./docs
 python -m oniops agentic-sec --suite agent --base-url http://127.0.0.1:11434 --model llama3 --api-type ollama
 
-# List or dry-run deterministic non-destructive validation templates
+# List or run read-only validation templates (every URL is scope-checked)
 python -m oniops validate --list
-python -m oniops validate --template cors_credential_reflection --target https://app.example.test --dry-run
+python -m oniops validate --template cors_credential_reflection --target https://192.168.1.50/api/me
+python -m oniops validate --template cross_principal_read --target https://192.168.1.50/api/orders/7 \
+    --param owner_auth=env:OWNER_TOKEN --param peer_auth=env:PEER_TOKEN
+
+# Audit a live MCP server (scope-checked) and compare against a saved tool list
+python -m oniops mcp-audit http://192.168.1.60:8000/mcp --baseline ./baseline-tools.json \
+    --header Authorization=env:MCP_TOKEN
+
+# Import in-scope requests from a browser HAR export as HTTP evidence
+python -m oniops har-import ./session.har --storage-state ./storage_state.json
+
+# Identity graph, purple-team coverage and the report-readiness gate
+python -m oniops identity-audit --bloodhound ./bh.json --k8s-rbac ./rbac.yaml --from-node svc_web@CORP.LOCAL
+python -m oniops purple-report --tests ./tests.json --alerts ./alerts.json --navigator ./layer.json
+python -m oniops triage-gate
 
 # Zero-token deterministic SSH PoC retest (single finding or batch)
 python -m oniops retest --all --target 192.168.1.50
@@ -731,8 +740,13 @@ tools below already does what you need, it is probably the better choice today.
   HTTP evidence replay, noise governor, provider rotation and approval log are covered by unit and
   integration tests with scripted models, not by assessments of real targets. The governor's
   thresholds are first guesses and have not been tuned.
-- **No live MITM browser proxy.** OniOps records requests it sends itself and can import HAR 1.2 archives into `TrafficStore` (`oniops/har_import.py`), but it does not run an interactive MITM proxy to intercept arbitrary browser traffic.
-- **0.6.0–0.8.0 modules are unit-tested, not yet field-benchmarked.** The counter-investigator, agentic/MCP/RAG/multimodal suites, passive web/API/auth auditors, and validation engine are verified by automated unit and integration tests (600+ tests), not yet by scored live runs against production targets.
+- **No browser capture.** OniOps records the requests it sends itself and can import a HAR file you
+  export from the browser (`oniops har-import`), but it does not proxy or record your browser live.
+- **The 0.6.0 and 0.7.0 features have not had a live run against real targets.** They are covered by
+  unit and integration tests. `oniops mcp-audit` and `oniops validate` were also checked against a
+  local MCP SDK server and a local test endpoint. `oniops agentic-bench` scores OniOps against its
+  own bundled toy target, so its result says the checks work, not how well they do on real systems.
+- **Some 0.7.0 modules are library-only.** See *Library-only modules* above.
 
 ## Acknowledgements
 

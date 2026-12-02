@@ -77,7 +77,8 @@ def render_severity_donut_svg(counts: dict[str, int], *, title: str = "Findings 
     return "".join(parts)
 
 
-def render_purple_coverage_svg(detected: int, missed: int, *, title: str = "Purple-Team Detection Coverage") -> str:
+def render_purple_coverage_svg(detected: int, missed: int, *, title: str = "Purple-Team Detection Coverage",
+                               labels: tuple[str, str, str] = ("Detected", "Missed", "Total Tests")) -> str:
     """Render a radial gauge SVG showing detected vs missed test ratio."""
     det = max(0, int(detected))
     mis = max(0, int(missed))
@@ -96,9 +97,9 @@ def render_purple_coverage_svg(detected: int, missed: int, *, title: str = "Purp
         f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{color}" stroke-width="18" '
         f'stroke-linecap="round" stroke-dasharray="{fill_len:.2f} {circ:.2f}" transform="rotate(-90 {cx} {cy})"/>'
         f'<text x="{cx}" y="{cy + 5}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="20" font-weight="700" fill="currentColor">{pct}%</text>'
-        f'<text x="190" y="78" font-family="system-ui,sans-serif" font-size="12" fill="#22c55e">Detected: {det}</text>'
-        f'<text x="190" y="102" font-family="system-ui,sans-serif" font-size="12" fill="#ef4444">Missed: {mis}</text>'
-        f'<text x="190" y="126" font-family="system-ui,sans-serif" font-size="12" fill="#94a3b8">Total Tests: {total}</text>'
+        f'<text x="190" y="78" font-family="system-ui,sans-serif" font-size="12" fill="#22c55e">{html.escape(labels[0])}: {det}</text>'
+        f'<text x="190" y="102" font-family="system-ui,sans-serif" font-size="12" fill="#ef4444">{html.escape(labels[1])}: {mis}</text>'
+        f'<text x="190" y="126" font-family="system-ui,sans-serif" font-size="12" fill="#94a3b8">{html.escape(labels[2])}: {total}</text>'
         "</svg>"
     )
 
@@ -171,15 +172,17 @@ def render_identity_graph_svg(
             parts.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{stroke}" stroke-width="{sw}" marker-end="url(#oni-arr)"/>')
 
     for n in nlist:
-        nid = str(n.get("id") or "")
+        nid = str(n.get("id") or f"n{nlist.index(n)}")
         x, y = coords[nid]
         hv = bool(n.get("high_value"))
         fill = "#dc2626" if hv else ("#f97316" if nid in hl_nodes else "#2563eb")
-        label = html.escape(nid[-16:])
+        short = nid if len(nid) <= 18 else nid[:16] + "\u2026"
+        label = html.escape(short)
+        parts.append(f'<g><title>{html.escape(nid)}</title>')
         parts.append(f'<circle cx="{x}" cy="{y}" r="16" fill="{fill}" stroke="#ffffff" stroke-width="1.5"/>')
         parts.append(
             f'<text x="{x}" y="{y + 29}" text-anchor="middle" font-family="ui-monospace,monospace" '
-            f'font-size="10" fill="currentColor">{label}</text>'
+            f'font-size="10" fill="currentColor">{label}</text></g>'
         )
 
     parts.append("</svg>")

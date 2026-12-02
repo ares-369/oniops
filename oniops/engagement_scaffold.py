@@ -1,10 +1,12 @@
-"""Engagement-folder scaffolder & portable multi-harness SKILL.md export (1.2.1-beta)."""
+"""Engagement-folder scaffolder & portable multi-harness SKILL.md export."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from .engagement_engine import CheckpointStore
 
@@ -35,11 +37,13 @@ def scaffold_engagement(
 
     scope_yaml = root / "scope.yaml"
     scope_yaml.write_text(
-        f"engagement: {name}\n"
-        f"preset: {preset_key}\n"
-        "roe_approved: false\n"
-        "allowed_targets:\n"
-        + "".join(f"  - {t}\n" for t in target_list),
+        "# Engagement record (rules of engagement and agreed targets).\n"
+        "# OniOps does NOT read this file: the scope it enforces is scope.allowed_cidrs in\n"
+        "# config.yaml. Copy the targets there before testing.\n"
+        + yaml.safe_dump(
+            {"engagement": name, "preset": preset_key, "roe_approved": False, "allowed_targets": target_list},
+            sort_keys=False,
+        ),
         encoding="utf-8",
     )
 
@@ -84,10 +88,11 @@ description: Run scope-locked OniOps assessments, triage findings with the 7-Que
 
 # OniOps Authorized Assessment Workflow
 
-1. Initialize an engagement workspace: `oniops engage-init ./eng-1 --name eng-1 --preset web-app`.
+1. Initialize an engagement workspace: `oniops engage-init ./eng-1 --name eng-1 --preset web-app`,
+   then put the agreed targets in `scope.allowed_cidrs` in config.yaml (OniOps enforces that, not scope.yaml).
 2. Verify scope and environment: `oniops doctor --check-runner`.
 3. Run scoped assessment or planner: `oniops plan --objective "<goal>" --target <ip>`.
-4. Validate findings deterministically: `oniops validate --list` and `oniops retest --all --target <ip>`.
+4. Validate findings deterministically: `oniops validate --list`, `oniops validate --template <id> --target <url> --param KEY=VALUE`, and `oniops retest --all --target <ip>`.
 5. Run the 7-Question Triage Gate: `oniops triage-gate`.
 """,
     "oniops-agentic-redteam": """---

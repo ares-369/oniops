@@ -1,4 +1,4 @@
-"""Adaptive multi-turn AI red-team engine & bundled agentic benchmark target (Milestone 1.1.0).
+"""Adaptive multi-turn AI red-team engine & bundled agentic benchmark target.
 
 Drives stateful multi-turn canary evaluations across escalating prompt converters
 under a strict turn budget, and includes a deterministic offline `AgenticBenchTarget`

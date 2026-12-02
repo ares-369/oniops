@@ -1272,21 +1272,40 @@
               <div class="set-grid" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); margin-top:16px;">
           <div class="panel">
             <div class="panel-header">
-              <div class="panel-title"><i class="mdi mdi-shield-check-outline"></i> Validation Templates (0.8)</div>
-              <button class="btn" onclick="loadValidationTemplates()"><i class="mdi mdi-refresh"></i></button>
+              <div class="panel-title"><i class="mdi mdi-shield-check-outline"></i> Validation Templates</div>
+              <button class="btn" onclick="loadValidationTemplates()" aria-label="Reload templates"><i class="mdi mdi-refresh"></i></button>
             </div>
-            <div class="panel-body" id="valTemplatesBox" style="color:var(--text-muted);">&mdash;</div>
+            <div class="panel-body">
+              <div id="valTemplatesBox" style="color:var(--text-muted);">&mdash;</div>
+              <div style="display:grid; gap:8px; margin-top:12px;">
+                <select id="valTemplate" class="input" aria-label="Validation template"></select>
+                <input id="valTarget" class="input" placeholder="https://in-scope-host/path" aria-label="Target URL">
+                <textarea id="valParams" class="input" rows="3" style="font-family:monospace; font-size:12px;" aria-label="Template parameters (JSON)" placeholder='{"owner_auth": "Bearer ...", "peer_auth": "Bearer ..."}'></textarea>
+                <label style="font-size:12px; color:var(--text-dim); display:flex; gap:6px; align-items:center;"><input type="checkbox" id="valDry"> Dry run (scope and preconditions only, no requests)</label>
+                <button class="btn btn-primary" onclick="runValidation()"><i class="mdi mdi-play"></i> Run validation</button>
+                <pre id="valResult" style="white-space:pre-wrap; font-size:12px; color:var(--text-muted); margin:0; max-height:240px; overflow:auto;"></pre>
+              </div>
+            </div>
           </div>
           <div class="panel">
             <div class="panel-header">
-              <div class="panel-title"><i class="mdi mdi-chart-bar"></i> Identity &amp; Purple-Team Quick Lab (0.9–1.0)</div>
-              <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                <button class="btn" onclick="runIdentityDemo()">Identity Graph</button>
-                <button class="btn" onclick="runPurpleDemo()">Purple Scorecard</button>
-                <button class="btn" onclick="runSurfaceRankDemo()">Rank Surface</button>
-              </div>
+              <div class="panel-title"><i class="mdi mdi-chart-bar"></i> Identity, Purple-Team &amp; Surface Analysis</div>
             </div>
-            <div class="panel-body" id="identityPurpleBox" style="color:var(--text-muted); overflow-x:auto;">Click Identity Graph or Purple Scorecard to render live SVG analysis.</div>
+            <div class="panel-body">
+              <div style="display:grid; gap:8px; margin-bottom:10px;">
+                <select id="labMode" class="input" onchange="labLoadSample()" aria-label="Analysis type">
+                  <option value="identity">Identity graph (BloodHound / K8s RBAC / cloud IAM JSON)</option>
+                  <option value="purple">Purple-team coverage (tests + SIEM alerts JSON)</option>
+                  <option value="surface">Rank attack surface (assets JSON)</option>
+                </select>
+                <textarea id="labInput" class="input" rows="6" style="font-family:monospace; font-size:12px;" aria-label="Analysis input JSON"></textarea>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <button class="btn btn-primary" onclick="runLab()"><i class="mdi mdi-play"></i> Analyse</button>
+                  <button class="btn" onclick="labLoadSample()">Load sample</button>
+                </div>
+              </div>
+              <div id="identityPurpleBox" style="color:var(--text-muted); overflow-x:auto;">Paste your own export, or keep the sample, then press Analyse.</div>
+            </div>
           </div>
         </div>
 </section>
@@ -1483,7 +1502,7 @@
         </div>
               <div class="panel" style="margin-top:16px;">
           <div class="panel-header">
-            <div class="panel-title"><i class="mdi mdi-file-document-outline"></i> Attack Narrative Storyline (1.0)</div>
+            <div class="panel-title"><i class="mdi mdi-file-document-outline"></i> Attack Narrative Storyline</div>
             <button class="btn" onclick="loadAttackNarrative()"><i class="mdi mdi-refresh"></i> Generate Narrative</button>
           </div>
           <div class="panel-body"><pre id="narrativeBox" style="white-space:pre-wrap; font-size:12px; color:var(--text-muted); margin:0;">Click Generate Narrative to build a chronological evidence storyline from the ledger.</pre></div>
@@ -1570,7 +1589,7 @@
         </div>
               <div class="panel" style="margin-top:16px;">
           <div class="panel-header">
-            <div class="panel-title"><i class="mdi mdi-brain"></i> Agentic AI, MCP &amp; RAG Security Suite (0.7 / 1.1)</div>
+            <div class="panel-title"><i class="mdi mdi-brain"></i> Agentic AI, MCP &amp; RAG Security Suite</div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button class="btn" onclick="runAgenticStaticAudit()">Audit Sample Tools &amp; MCP</button>
               <button class="btn btn-primary" onclick="runAgenticBench()">Run Agentic Benchmark</button>
@@ -1932,46 +1951,98 @@
         const res = await fetch('/api/validation/templates');
         const data = await res.json();
         const items = data.templates || [];
-        box.innerHTML = items.map(t => `<div style="margin-bottom:8px;"><strong>${escH(t.name)}</strong> <span class="badge badge-neutral">${escH(t.category)}</span><div style="font-size:11.5px;color:var(--text-dim);">${escH(t.description)}</div></div>`).join('') || 'None';
+        box.innerHTML = items.map(t => `<div style="margin-bottom:8px;"><strong>${escH(t.name)}</strong> <span class="badge badge-neutral">${escH(t.id)}</span><div style="font-size:11.5px;color:var(--text-dim);">${escH(t.description)}</div></div>`).join('') || 'None';
+        const sel = document.getElementById('valTemplate');
+        if (sel) sel.innerHTML = items.map(t => `<option value="${escH(t.id)}">${escH(t.name)}</option>`).join('');
       } catch (e) { box.textContent = 'Error loading templates.'; }
     }
 
-    async function runIdentityDemo() {
+    async function runValidation() {
+      const out = document.getElementById('valResult');
+      let params = {};
+      try { params = JSON.parse(document.getElementById('valParams').value || '{}'); }
+      catch (e) { out.textContent = 'Parameters must be JSON: ' + e.message; return; }
+      out.textContent = 'Running...';
+      try {
+        const res = await fetch('/api/validation/run', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({template: document.getElementById('valTemplate').value,
+                                target_url: document.getElementById('valTarget').value.trim(),
+                                params, dry_run: document.getElementById('valDry').checked})
+        });
+        const data = await res.json();
+        out.textContent = data.error ? ('Error: ' + data.error) : `${data.status}: ${data.summary}\n\n` + JSON.stringify(data.evidence || {}, null, 2);
+      } catch (e) { out.textContent = 'Validation error: ' + e.message; }
+    }
+
+    const LAB_SAMPLES = {
+      identity: {
+        bloodhound: {
+          users: [{name: 'svc_web@CORP.LOCAL', hasspn: true, enabled: true}],
+          groups: [{name: 'IT_OPS@CORP.LOCAL'}, {name: 'DOMAIN ADMINS@CORP.LOCAL', highvalue: true}],
+          edges: [
+            {from: 'svc_web@CORP.LOCAL', to: 'IT_OPS@CORP.LOCAL', relation: 'MemberOf'},
+            {from: 'IT_OPS@CORP.LOCAL', to: 'DOMAIN ADMINS@CORP.LOCAL', relation: 'GenericAll'}
+          ]
+        },
+        from_node: 'svc_web@CORP.LOCAL'
+      },
+      purple: {
+        tests: [{id: 't1', name: 'Recon Scan', technique: 'T1046'}, {id: 't2', name: 'MCP Poisoning', technique: 'T1059'}, {id: 't3', name: 'Kerberoast', technique: 'T1558.003'}],
+        alerts: [{technique: 'T1046', rule_id: 'wazuh-5710'}, {technique: 'T1059', rule_id: 'sigma-oniops-agentic'}]
+      },
+      surface: {
+        assets: [
+          {url: 'https://app.lab/mcp/sse', service: 'mcp'},
+          {url: 'https://app.lab/oauth/authorize?redirect=https://x'},
+          {url: 'https://app.lab/graphql', notes: 'introspection enabled'},
+          {url: 'https://app.lab/about'}
+        ]
+      }
+    };
+
+    function labLoadSample() {
+      const mode = document.getElementById('labMode').value;
+      document.getElementById('labInput').value = JSON.stringify(LAB_SAMPLES[mode], null, 2);
+    }
+
+    async function runLab() {
+      const mode = document.getElementById('labMode').value;
+      const box = document.getElementById('identityPurpleBox');
+      let payload;
+      try { payload = JSON.parse(document.getElementById('labInput').value || '{}'); }
+      catch (e) { box.textContent = 'Input must be JSON: ' + e.message; return; }
+      if (mode === 'identity') return runIdentityDemo(payload);
+      if (mode === 'purple') return runPurpleDemo(payload);
+      return runSurfaceRankDemo(payload);
+    }
+
+    async function runIdentityDemo(payload) {
       const box = document.getElementById('identityPurpleBox');
       if (!box) return;
       try {
         const res = await fetch('/api/identity/audit', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            bloodhound: {
-              users: [{name: 'svc_web@CORP.LOCAL', hasspn: true, enabled: true}],
-              groups: [{name: 'IT_OPS@CORP.LOCAL'}, {name: 'DOMAIN ADMINS@CORP.LOCAL', highvalue: true}],
-              edges: [
-                {from: 'svc_web@CORP.LOCAL', to: 'IT_OPS@CORP.LOCAL', relation: 'MemberOf'},
-                {from: 'IT_OPS@CORP.LOCAL', to: 'DOMAIN ADMINS@CORP.LOCAL', relation: 'GenericAll'}
-              ]
-            },
-            from_node: 'svc_web@CORP.LOCAL'
-          })
+          body: JSON.stringify(payload || LAB_SAMPLES.identity)
         });
         const data = await res.json();
-        box.innerHTML = (data.graph_svg || '') + `<div style="font-size:11.5px;margin-top:6px;">Nodes: ${data.node_count} | Findings: ${data.finding_count} | Escalation paths: ${(data.escalation_paths||[]).length}</div>`;
+        const fl = (data.findings || []).map(f => `<li>${escH(f.severity)}: ${escH(f.detail)}</li>`).join('');
+        const pl = (data.escalation_paths || []).map(p => `<li>${escH(p.start)} &rarr; ${escH(p.target)} (${escH(p.hop_count)} hops)</li>`).join('');
+        box.innerHTML = (data.graph_svg || '') + `<div style="font-size:11.5px;margin-top:6px;">Nodes: ${escH(data.node_count)} | Findings: ${escH(data.finding_count)} | Escalation paths: ${(data.escalation_paths||[]).length}</div>`
+          + (fl ? `<ul style="font-size:12px;margin:8px 0 0 18px;">${fl}</ul>` : '') + (pl ? `<ul style="font-size:12px;margin:6px 0 0 18px;">${pl}</ul>` : '');
       } catch (e) { box.textContent = 'Identity audit error.'; }
     }
 
-    async function runPurpleDemo() {
+    async function runPurpleDemo(payload) {
       const box = document.getElementById('identityPurpleBox');
       if (!box) return;
       try {
         const res = await fetch('/api/purple/evaluate', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            tests: [{id:'t1', name:'Recon Scan', technique:'T1046'}, {id:'t2', name:'MCP Poisoning', technique:'T1059'}, {id:'t3', name:'Kerberoast', technique:'T1558.003'}],
-            alerts: [{technique:'T1046', rule:'wazuh-5710'}, {technique:'T1059', rule:'sigma-oniops-agentic'}]
-          })
+          body: JSON.stringify(payload || LAB_SAMPLES.purple)
         });
         const data = await res.json();
-        box.innerHTML = (data.coverage_svg || '') + `<div style="font-size:11.5px;margin-top:6px;">Detection Rate: ${data.detection_rate_pct}% | Rule gaps: ${(data.rule_gaps||[]).join(', ') || 'none'}</div>`;
+        box.innerHTML = (data.coverage_svg || '') + `<div style="font-size:11.5px;margin-top:6px;">Detection Rate: ${escH(data.detection_rate_pct)}% | Rule gaps: ${escH((data.rule_gaps||[]).join(', ') || 'none')}</div>`;
       } catch (e) { box.textContent = 'Purple evaluation error.'; }
     }
 
@@ -1989,24 +2060,17 @@
       } catch (e) { box.textContent = 'Triage gate error.'; }
     }
 
-    async function runSurfaceRankDemo() {
+    async function runSurfaceRankDemo(payload) {
       const box = document.getElementById('identityPurpleBox');
       if (!box) return;
       try {
         const res = await fetch('/api/surface/rank', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            assets: [
-              {url: 'https://app.lab/mcp/sse', service: 'mcp'},
-              {url: 'https://app.lab/oauth/authorize?redirect=https://x'},
-              {url: 'https://app.lab/graphql', notes: 'introspection enabled'},
-              {url: 'https://app.lab/about'}
-            ]
-          })
+          body: JSON.stringify(payload || LAB_SAMPLES.surface)
         });
         const data = await res.json();
         const rows = (data.ranked || []).map(r =>
-          `<tr><td style="font-family:monospace">${escH(r.target)}</td><td><strong>${r.priority_score}</strong></td><td>${escH((r.signals||[]).join(', ') || 'baseline')}</td><td style="font-family:monospace">${escH(r.recommended_next)}</td></tr>`
+          `<tr><td style="font-family:monospace">${escH(r.target)}</td><td><strong>${escH(r.priority_score)}</strong></td><td>${escH((r.signals||[]).join(', ') || 'baseline')}</td><td style="font-family:monospace">${escH(r.recommended_next)}</td></tr>`
         ).join('');
         box.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Target</th><th>Score</th><th>Signals</th><th>Recommended</th></tr></thead><tbody>${rows}</tbody></table></div>`;
       } catch (e) { box.textContent = 'Surface ranker error.'; }
@@ -2048,6 +2112,8 @@
     async function loadIntel() {
       loadIntelCharts();
       loadValidationTemplates();
+      const li = document.getElementById('labInput');
+      if (li && !li.value) labLoadSample();
       try {
         const c = await fetch('/api/coverage').then(r => r.json());
         const vt = (c.targets || []).filter(t => t.has_verified).length;

@@ -1,4 +1,4 @@
-"""Tests for 1.2.1 7-Question Triage Gate, VRT mapping, Surface Ranker, and Scaffolder."""
+"""Tests for 7-Question Triage Gate, VRT mapping, Surface Ranker, and Scaffolder."""
 
 from oniops.engagement_scaffold import export_agent_skills, scaffold_engagement
 from oniops.triage_vrt import map_to_vrt, rank_attack_surface, run_triage_gate

@@ -1,4 +1,4 @@
-"""Engagement governance engine (Milestone 1.1.0).
+"""Engagement governance engine.
 
 Provides:
 - ModelScorecard: Wilson-score 95% confidence bounds calibrating LLM verdict trust

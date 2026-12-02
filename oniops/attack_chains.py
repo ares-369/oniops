@@ -1,4 +1,4 @@
-"""Multi-host attack-chain engine & lockout-safe credential guard (Milestone 0.9.0 — D4/D6).
+"""Multi-host attack-chain engine & lockout-safe credential guard.
 
 Tracks scoped footholds and redacted credential references across hosts, enforces
 account-lockout safety margins before authorized credential checks, and correlates

@@ -1,4 +1,4 @@
-"""HAR / browser session import and authenticated workflow helpers (Milestone 0.8.0 — C1).
+"""HAR / browser session import and authenticated workflow helpers.
 
 Imports standard HAR 1.2 archives into OniOps' scope-gated TrafficStore (with
 automatic secret redaction and SHA-256 integrity hashing), audits Playwright

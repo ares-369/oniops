@@ -1,4 +1,4 @@
-"""Interactive operator steering and live approval gate (Milestone 1.0.0 — E2)."""
+"""Interactive operator steering and live approval gate."""
 
 from __future__ import annotations
 

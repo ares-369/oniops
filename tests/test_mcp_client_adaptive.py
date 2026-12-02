@@ -1,4 +1,4 @@
-"""Tests for 1.1.0 Live MCP client, adaptive AI red-team, and engagement governance engine."""
+"""Tests for Live MCP client, adaptive AI red-team, and engagement governance engine."""
 
 from types import SimpleNamespace
 
@@ -17,6 +17,8 @@ from oniops.scope import Scope, ScopeViolation
 
 
 class _FakeRPCResp:
+    headers: dict = {}
+
     def __init__(self, payload):
         self._payload = payload
 
@@ -28,7 +30,7 @@ class _FakeRPCResp:
 
 
 def test_live_mcp_client_audits_and_detects_rug_pull(monkeypatch):
-    def fake_post(url, json=None, headers=None, timeout=15):
+    def fake_post(url, json=None, headers=None, timeout=15, **_kw):
         m = (json or {}).get("method")
         if m == "initialize":
             return _FakeRPCResp({"jsonrpc": "2.0", "id": 1, "result": {"serverInfo": {"name": "demo-mcp"}}})

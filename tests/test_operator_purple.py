@@ -1,4 +1,4 @@
-"""Tests for 1.0.0 narrative (E1), steering (E2), continuous drift (E3), and purple-team (E4)."""
+"""Tests for narrative (E1), steering (E2), continuous drift (E3), and purple-team (E4)."""
 
 from datetime import datetime, timezone
 

@@ -1,4 +1,4 @@
-"""Tests for 1.2.0 UI parity API endpoints (validation, agentic, identity, purple, narrative, charts)."""
+"""Tests for UI parity API endpoints (validation, agentic, identity, purple, narrative, charts)."""
 
 
 def test_v120_ui_parity_endpoints(cfg_path, tmp_path, monkeypatch):

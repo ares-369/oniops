@@ -1,4 +1,4 @@
-"""Purple-team detection coverage verification & ATT&CK Navigator export (Milestone 1.0.0 — E4)."""
+"""Purple-team detection coverage verification & ATT&CK Navigator export."""
 
 from __future__ import annotations
 

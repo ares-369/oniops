@@ -1,4 +1,4 @@
-"""Change-aware continuous reassessment & remediation SLA tracking (Milestone 1.0.0 — E3)."""
+"""Change-aware continuous reassessment & remediation SLA tracking."""
 
 from __future__ import annotations
 

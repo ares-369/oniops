@@ -1322,6 +1322,26 @@ def api_validation_templates():
     return jsonify({"templates": default_engine().list_templates()})
 
 
+@app.route("/api/validation/run", methods=["POST"])
+def api_validation_run():
+    """Run one validation template against an in-scope URL (read-only GETs)."""
+    from oniops.validation import ValidationContext, default_engine, scoped_http_get
+
+    body = request.get_json(silent=True) or {}
+    template = str(body.get("template") or "").strip()
+    target_url = str(body.get("target_url") or "").strip()
+    params = body.get("params") if isinstance(body.get("params"), dict) else {}
+    if not template or not target_url:
+        return jsonify({"error": "template and target_url are required"}), 400
+    res = default_engine().run(template, ValidationContext(
+        target_url=target_url, scope=scope, params=params, dry_run=bool(body.get("dry_run")),
+        http_get=scoped_http_get(scope, verify_tls=not bool(body.get("insecure")))))
+    out = res.to_dict()
+    emit_event("VALIDATE", "ok" if res.verified else "info",
+               f"Validation {template} on {target_url[:120]}: {res.status}")
+    return jsonify(out)
+
+
 @app.route("/api/agentic/audit-static", methods=["POST"])
 def api_agentic_audit_static():
     """Run offline static audits on submitted tool manifests, MCP configs, or RAG chunks."""
@@ -1398,7 +1418,7 @@ def api_triage_gate():
     seen: set[tuple[str, str, str]] = set()
     out = []
     for f in rows:
-        g = run_triage_gate(f, existing_keys=seen)
+        g = run_triage_gate(f, existing_keys=seen, scope=scope)
         seen.add(g["dedup_key"])
         out.append({"id": f.get("id"), "title": f.get("title"), "ready": g["ready_to_report"], "score": g["score"], "vrt": g["vrt"], "checks": g["checks"]})
     return jsonify({"total": len(out), "ready": sum(1 for r in out if r["ready"]), "findings": out})
@@ -1431,12 +1451,15 @@ def api_charts_overview():
     cov = coverage_data(DB_PATH, request.args.get("target", ""))
     by_sev = cov.get("by_severity") or {}
     by_status = cov.get("by_status") or {}
-    verified = int(by_status.get("VERIFIED") or 0)
-    unverified = sum(int(v or 0) for k, v in by_status.items() if k != "VERIFIED")
+    # FIXED findings were proven first and then retested as fixed, so they count as proven.
+    proven = ("VERIFIED", "FIXED")
+    verified = sum(int(by_status.get(k) or 0) for k in proven)
+    unverified = sum(int(v or 0) for k, v in by_status.items() if k not in proven)
     return jsonify({
         "severity_donut_svg": render_severity_donut_svg(by_sev),
         "coverage_gauge_svg": render_purple_coverage_svg(
-            verified, unverified, title="Verified vs Unverified Findings"
+            verified, unverified, title="Proven vs Unproven Findings",
+            labels=("Proven", "Unproven", "Findings"),
         ),
         "by_severity": by_sev,
         "by_status": by_status,

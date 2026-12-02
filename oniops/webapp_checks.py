@@ -1,4 +1,4 @@
-"""Web, API & auth protocol security analyzers (Milestone 0.8.0 — C2, C3, C4, C5).
+"""Web, API & auth protocol security analyzers.
 
 Passive/offline and captured-traffic analyzers for:
 - C2: Business-logic flaws (negative quantity/price acceptance, missing idempotency)

@@ -1,4 +1,4 @@
-"""Tests for 0.9.0 unified identity graph, K8s/cloud IAM, lockout guard, and attack chains."""
+"""Tests for unified identity graph, K8s/cloud IAM, lockout guard, and attack chains."""
 
 from oniops.attack_chains import AttackChainEngine, CredentialContext, check_lockout_safe
 from oniops.identity_graph import IdentityGraph

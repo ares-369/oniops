@@ -1,4 +1,4 @@
-"""Chronological attack-narrative report generator (Milestone 1.0.0 — E1)."""
+"""Chronological attack-narrative report generator."""
 
 from __future__ import annotations
 

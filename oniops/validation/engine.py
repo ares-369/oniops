@@ -1,4 +1,4 @@
-"""Deterministic finding validation engine (Milestone 0.8.0 — C7).
+"""Deterministic finding validation engine.
 
 Provides structured ValidationTemplate definitions with explicit preconditions,
 scope enforcement, safe non-destructive constraints, guaranteed cleanup, and
@@ -230,6 +230,28 @@ class ValidationEngine:
             cleanup_ok=cleanup_ok,
             timestamp=_now_iso(),
         )
+
+
+def scoped_http_get(scope: Scope, *, timeout: int = 10, verify_tls: bool = True,
+                    max_body: int = 200_000) -> Callable[..., dict[str, Any]]:
+    """Return a read-only GET function that checks every URL against ``scope``.
+
+    Redirects are not followed (a redirect could leave scope), and the response
+    body is truncated to ``max_body`` characters.
+    """
+    import requests
+
+    def _get(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]:
+        host = (urlsplit(url).hostname or "").strip()
+        if not host:
+            raise ScopeViolation("Malformed URL (missing hostname).")
+        scope.resolve(host)
+        resp = requests.get(url, headers=headers or {}, timeout=timeout,
+                            allow_redirects=False, verify=verify_tls)
+        return {"status": resp.status_code, "headers": dict(resp.headers),
+                "body": resp.text[:max_body]}
+
+    return _get
 
 
 # ───────────────────────── Built-in Safe Validation Templates ─────────────────────────

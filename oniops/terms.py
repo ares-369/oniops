@@ -41,6 +41,7 @@ GATED_PREFIXES = (
     "/api/findings/",       # retest one / retest-all (active re-probes)
     "/api/kali/install",
     "/api/chat",            # the AI operator can run tools
+    "/api/validation/run",  # sends read-only requests to a target
 )
 
 

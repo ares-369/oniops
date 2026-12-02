@@ -1,4 +1,4 @@
-"""Unified Identity, Kubernetes RBAC & Multi-Cloud IAM Graph (Milestone 0.9.0 — D1/D2/D3/D5).
+"""Unified Identity, Kubernetes RBAC & Multi-Cloud IAM Graph.
 
 Ingests Active Directory / BloodHound JSON exports, Entra ID / Okta / Kubernetes RBAC,
 and AWS / Azure / GCP IAM policy documents into a single normalized identity graph
