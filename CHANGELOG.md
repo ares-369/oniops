@@ -7,6 +7,17 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [0.7.0-beta] — 2026-12-02
+
+### Added
+
+- **Agent security assessment (B1)** — `oniops/agentic_sec.py` maps an AI agent's declared tool/permission surface (OpenAI, Anthropic, MCP schemas), flags missing human-in-the-loop approval guards, unconstrained risky parameters, wildcard scopes, and dangerous capability pairs (`network`+`exec`, `network`+`secret_access`), and runs safe canary probes for tool enumeration, indirect prompt injection, confused-deputy tool-auth bypass, HITL approval bypass, and argument smuggling (with structured `tool_calls` inspection).
+- **MCP security assessment (B2)** — `oniops/mcp_sec.py` audits MCP `tools/list` definitions for hidden directive tags, invisible/bidi Unicode, cross-tool shadowing, and secret-harvesting instructions; computes SHA-256 fingerprints with `diff_mcp_manifests` to catch post-approval rug-pull mutations; audits `mcpServers` configs for plaintext/unauthenticated remote servers, unpinned `npx`/`uvx` runners, broad filesystem roots, plaintext env secrets, and wildcard auto-approve; and runs live MCP canary probes.
+- **RAG security assessment (B3)** — `oniops/rag_sec.py` audits RAG corpora for embedded prompt injections, invisible Unicode, secret exposure, and missing tenant/ACL metadata, and runs live canary probes for cross-tenant retrieval isolation, context poisoning, metadata filter bypass, citation spoofing, and raw chunk leakage.
+- **Memory, multi-agent trust & multimodal security (B4–B6)** — `oniops/agentic_advanced.py` adds persistent memory-store auditing and cross-session/poisoned-preference probes, a multi-agent delegation graph auditor that detects transitive privilege-escalation paths over unverified edges, and pure-stdlib PNG (`tEXt` chunk) / SVG multimodal canary generators with live vision endpoint probing.
+- **CLI & 0.7.0 detection pack** — `oniops agentic-sec` runs static audits and live suites (`agent`, `mcp`, `rag`, `advanced`, `all`); `detections/sigma/oniops_agentic_probes.yml`, `detections/suricata/oniops.rules` (`sid:9200020–9200023`), and `detections/iocs/oniops-indicators.csv` detect all new agentic canary probes.
+
+
 ## [0.6.0-beta] — 2026-12-02
 
 ### Added
