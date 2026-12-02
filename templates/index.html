@@ -1261,6 +1261,10 @@
           <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-shield-check-outline"></i> Findings by Status</div></div><div class="panel-body"><div id="covStatus" style="color:var(--text-muted);">&mdash;</div></div></div>
           <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-alert-outline"></i> Findings by Severity</div></div><div class="panel-body"><div id="covSeverity" style="color:var(--text-muted);">&mdash;</div></div></div>
         </div>
+        <div class="set-grid" style="grid-template-columns: 1fr 1fr; margin-bottom:16px;">
+          <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-chart-donut"></i> Severity Distribution</div></div><div class="panel-body" id="chartSeverityDonut" style="min-height:190px;color:var(--text-muted);">&mdash;</div></div>
+          <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-chart-bar"></i> Verification Coverage</div></div><div class="panel-body" id="chartCoverageGauge" style="min-height:190px;color:var(--text-muted);">&mdash;</div></div>
+        </div>
         <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-crosshairs-gps"></i> Coverage by Target</div><span style="color:var(--text-dim);font-size:11px;">verified = independently proven</span></div><div class="panel-body" id="covTargets" style="color:var(--text-muted);">&mdash;</div></div>
         <div class="panel" style="margin-top:16px;"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-graph-outline"></i> Exploration Lineage</div><span class="badge badge-neutral" id="explStats">&mdash;</span></div><div class="panel-body" id="explList" style="color:var(--text-muted);">&mdash;</div></div>
         <div class="panel" style="margin-top:16px;"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-compare-horizontal"></i> Captured HTTP Evidence</div><span class="badge badge-neutral" id="trafStats">&mdash;</span></div><div class="panel-body" id="trafList" style="color:var(--text-muted);">&mdash;</div></div>
@@ -1862,7 +1866,20 @@
 
     function _intelEmpty(m) { return `<div style="color:var(--text-muted); padding:16px;">${m}</div>`; }
     function _intelErr(e) { return `<div style="color:var(--danger); padding:16px;">Error: ${e}</div>`; }
+    async function loadIntelCharts() {
+      try {
+        const res = await fetch('/api/charts/overview');
+        if (!res.ok) return;
+        const data = await res.json();
+        const dEl = document.getElementById('chartSeverityDonut');
+        const gEl = document.getElementById('chartCoverageGauge');
+        if (dEl && data.severity_donut_svg) dEl.innerHTML = data.severity_donut_svg;
+        if (gEl && data.coverage_gauge_svg) gEl.innerHTML = data.coverage_gauge_svg;
+      } catch (e) {}
+    }
+
     async function loadIntel() {
+      loadIntelCharts();
       try {
         const c = await fetch('/api/coverage').then(r => r.json());
         const vt = (c.targets || []).filter(t => t.has_verified).length;

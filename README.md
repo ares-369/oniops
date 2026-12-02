@@ -209,6 +209,8 @@ still edit `config.yaml` (scope and attack host), see
     memory stores for poisoned directives and missing user/session isolation, analyzes multi-agent
     delegation graphs for transitive privilege-escalation paths over unverified edges, and builds
     pure-stdlib PNG (`tEXt` chunk) and SVG multimodal injection canaries for vision endpoints.
+
+  ![OniOps Agentic AI, MCP, RAG, Memory and Multimodal Red-Team Pipeline](docs/diagrams/oniops-agentic-redteam.png)
 - **HAR / Session Import, Passive Web/API/Auth Auditors & Validation Engine** (new in 0.8.0) —
   - **HAR 1.2 & session import** (`oniops/har_import.py`): ingests standard HAR archives into the
     scope-gated `TrafficStore` (redacting secrets and hashing evidence), audits Playwright
@@ -224,12 +226,16 @@ still edit `config.yaml` (scope and attack host), see
   - **Deterministic validation engine** (`oniops/validation/`, `oniops validate`): declarative
     non-destructive `ValidationTemplate` runner enforcing scope gating, preconditions, guaranteed
     `finally` cleanup, and independent deterministic verification with SHA-256 evidence digests.
+
+  ![OniOps Deterministic Validation Engine: Scope Gate, Safe Constraints, Cleanup and Independent Verifier](docs/diagrams/oniops-validation-flow.png)
 - **Unified Identity, Kubernetes RBAC, Multi-Cloud IAM & Attack Chains** (new in 0.9.0) —
   `oniops identity-audit` (`oniops/identity_graph.py`) ingests Active Directory / BloodHound JSON,
   Kubernetes RBAC manifests, and AWS/Azure/GCP IAM policies into one normalized graph and computes
   shortest privilege-escalation paths to high-value targets; `oniops/attack_chains.py` enforces
   account-lockout safety margins and correlates verified footholds with redacted credential
   fingerprints into `VERIFIED_CHAIN` paths.
+
+  ![OniOps Unified Identity, Kubernetes RBAC, Multi-Cloud IAM and Multi-Hop Attack-Chain Graph](docs/diagrams/oniops-identity-chains.png)
 - **Attack Narratives, Operator Steering, Continuous Drift & Purple-Team Coverage** (new in 1.0.0) —
   `oniops/narrative.py` generates chronological Markdown/JSON storylines; `oniops/steering.py`
   provides live pause/resume, intent reprioritization, and explicit approve/deny gates;
@@ -243,6 +249,9 @@ still edit `config.yaml` (scope and attack host), see
   agentic benchmark; and `oniops/engagement_engine.py` adds Wilson-bounded model verdict
   scorecards, agent loop/budget guards, machine-checked phase quality gates, resumable
   checkpoints, and threat-model drift checks.
+- **Built-in SVG Visual Charts & Graphs** (new in 1.1.1) — `oniops/charts.py` and `GET /api/charts/overview` render offline-safe inline SVG severity donuts, verification/purple-team radial gauges, LLM trust scorecard bars, and directed identity escalation graphs directly in the Assessment Intelligence UI and reports.
+
+  ![OniOps Engagement Governance, Continuous Drift and Purple-Team Coverage Loop](docs/diagrams/oniops-purple-governance.png)
 - **Safety and audit controls** — explicit CIDR/host scope allow-list with
   multi-record DNS rebinding and embedded command IP verification,
   non-destructive command guard, SHA-256 hashes of stored evidence,

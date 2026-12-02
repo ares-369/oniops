@@ -7,6 +7,14 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [1.1.1-beta] — 2026-12-02
+
+### Added
+
+- **Built-in SVG visual charts & graphs** — `oniops/charts.py` renders zero-dependency, XSS-escaped inline SVG severity donuts, verification/purple-team radial gauges, LLM trust scorecard bars, and directed identity escalation graphs; exposed at `GET /api/charts/overview` and rendered live in the Assessment Intelligence view.
+- **4 new high-DPI architecture diagrams in `docs/diagrams/` & `README.md`** — `oniops-agentic-redteam.png`, `oniops-validation-flow.png`, `oniops-identity-chains.png`, and `oniops-purple-governance.png` (9 diagrams total).
+
+
 ## [1.1.0-beta] — 2026-12-02
 
 ### Added

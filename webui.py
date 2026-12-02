@@ -1315,6 +1315,27 @@ def api_coverage():
     return jsonify(coverage_data(DB_PATH, request.args.get("target", "")))
 
 
+@app.route("/api/charts/overview")
+def api_charts_overview():
+    """Inline SVG charts for the Assessment Intelligence view (severity donut & verification gauge)."""
+    from oniops.charts import render_purple_coverage_svg, render_severity_donut_svg
+    from oniops.mcp_server import coverage_data
+
+    cov = coverage_data(DB_PATH, request.args.get("target", ""))
+    by_sev = cov.get("by_severity") or {}
+    by_status = cov.get("by_status") or {}
+    verified = int(by_status.get("VERIFIED") or 0)
+    unverified = sum(int(v or 0) for k, v in by_status.items() if k != "VERIFIED")
+    return jsonify({
+        "severity_donut_svg": render_severity_donut_svg(by_sev),
+        "coverage_gauge_svg": render_purple_coverage_svg(
+            verified, unverified, title="Verified vs Unverified Findings"
+        ),
+        "by_severity": by_sev,
+        "by_status": by_status,
+    })
+
+
 @app.route("/api/exploration")
 def api_exploration():
     """Exploration graph (what OniOps investigated), optionally scoped with
