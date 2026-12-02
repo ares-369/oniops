@@ -66,7 +66,8 @@ PACKS: dict[str, dict[str, Any]] = {
                   {"kind": "assessment", "profile": "fast_recon", "techniques": ["T1046"], "name": "Fast service scan"}],
     },
 }
-LAYERS = ("case", "alert", "source", "missed", "unknown")
+LAYERS = ("case", "alert", "source", "logged", "missed", "unknown")
+DETECTED = ("case", "alert", "source")
 ACTIVE = ("queued", "running", "waiting")
 
 
@@ -463,8 +464,8 @@ class PurpleEngine:
                                                                 r.get("note") or ""]))[:500])
         fresh = self.store.run(run_id)
         counts = {k: sum(1 for t in fresh["tests"] if t["layer"] == k) for k in LAYERS}
-        scored = sum(counts[k] for k in ("case", "alert", "source", "missed"))
-        summary = {"counts": counts, "scored": scored, "detected": scored - counts["missed"],
+        scored = sum(counts[k] for k in ("case", "alert", "source", "logged", "missed"))
+        summary = {"counts": counts, "scored": scored, "detected": sum(counts[k] for k in DETECTED),
                    "scored_at": _iso(_now())}
         self.store.update_run(run_id, status="done", summary=summary)
         self.emit("PURPLE", "ok", f"Purple run #{run_id}: {summary['detected']}/{scored} detected")

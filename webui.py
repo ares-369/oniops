@@ -1588,10 +1588,11 @@ def api_purple_run_navigator(run_id):
     r = _purple_engine().store.run(run_id)
     if not r:
         return jsonify({"error": "no such run"}), 404
-    scored = [t for t in r["tests"] if t["layer"] in ("case", "alert", "source", "missed")]
-    cov = {"results": [{"name": t["name"], "techniques": t["techniques"], "detected": t["layer"] != "missed"}
+    scored = [t for t in r["tests"] if t["layer"] in ("case", "alert", "source", "logged", "missed")]
+    hit = ("case", "alert", "source")
+    cov = {"results": [{"name": t["name"], "techniques": t["techniques"], "detected": t["layer"] in hit}
                        for t in scored],
-           "detected": sum(t["layer"] != "missed" for t in scored), "total_tests": len(scored)}
+           "detected": sum(t["layer"] in hit for t in scored), "total_tests": len(scored)}
     cov["detection_rate_pct"] = round(100.0 * cov["detected"] / len(scored), 1) if scored else 0.0
     return jsonify(export_navigator_layer(cov, name=f"OniOps purple run #{run_id}"))
 

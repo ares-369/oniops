@@ -193,3 +193,18 @@ def test_purple_cli_packs(capsys):
     from oniops import cli
     assert cli.cli_main(["purple", "packs"]) == 0
     assert "ssh-login" in capsys.readouterr().out
+
+
+def test_logged_counts_as_not_detected(tmp_path):
+    v = pr.ActaeonVerifier.__new__(pr.ActaeonVerifier)
+
+    class L(FakeLink):
+        def call(self, name, args):
+            if name == "detection_check":
+                return {"tests": [{"layer": "logged", "rules": ["5710: ssh"], "note": "below rule.level:>=10"}]}
+            return super().call(name, args)
+    v.link = L()
+    eng = _engine(tmp_path, verifier=v)
+    rid = eng.start("ssh-login", "10.0.0.186", created_by="t", gap_min=0, grace_min=0)
+    r = _drive(eng, rid)
+    assert r["tests"][0]["layer"] == "logged" and r["summary"]["detected"] == 0 and r["summary"]["scored"] == 1

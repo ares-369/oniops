@@ -30,7 +30,7 @@ class ActaeonLink:
         url = settings.url.rstrip("/")
         self.endpoint = url if url.endswith("/mcp") else url + "/mcp"
         self.client = LiveMCPClient(self.endpoint, headers={"Authorization": f"Bearer {key}"},
-                                    timeout=max(settings.timeout, 60))
+                                    timeout=max(settings.timeout, 300))  # drafting a rule runs a model
         self._ready = False
 
     def _init(self) -> None:

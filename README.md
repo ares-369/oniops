@@ -229,6 +229,12 @@ still edit `config.yaml` (scope and attack host), see
   (Kerberoastable accounts, `cluster-admin` bindings, wildcard policies) and finds the shortest
   escalation path from a principal to high-value targets. The Intelligence view draws the graph from
   JSON you paste in.
+- **Purple Team view, scheduled test packs & Actaeon connector** (new in 0.9.0) — dedicated
+  **Purple Team** page and `oniops purple` CLI with preset ATT&CK-mapped test packs, exact
+  per-test timing, built-in once/daily/weekly schedules, layered scorecards (`case` / `alert` /
+  `source` / `logged` / `missed`), and optional **Actaeon** MCP pairing in **Settings > SIEM
+  Connection** to register authorised test windows before running, score with background-alert
+  filtering, and draft Sigma detections for missed techniques.
 - **Purple team against your SIEM** (new in 0.8.0) — checks whether your SIEM noticed what
   OniOps did. `oniops purple-report` takes the assessments OniOps ran (or a tests file), pulls the
   alerts raised in the same window straight from the SIEM, and marks each test detected or missed:
@@ -696,6 +702,8 @@ python -m oniops triage-gate
 
 # Purple team: did the SIEM see the assessments OniOps ran in the last 24 hours?
 python -m oniops siem-check
+python -m oniops purple packs
+python -m oniops purple run --pack recon_basic --target 10.0.0.186
 python -m oniops purple-report --since 24h --navigator ./layer.json
 python -m oniops purple-report --tests ./tests.json --alerts ./splunk-export.csv   # offline
 

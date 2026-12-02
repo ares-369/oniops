@@ -7,7 +7,20 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [0.9.0-beta] — 2026-12-02
+
 ### Added
+
+- **Purple Team page & scheduled test packs** (`oniops/purple_runs.py`, `oniops purple`):
+  dedicated Purple Team view with a first-run setup checklist, preset ATT&CK-mapped test packs
+  (recon, web, TLS, credential checks with lockout guard), exact start/end/source-IP timing,
+  once/daily/weekly built-in schedules, per-test scorecards (`case`, `alert`, `source`, `logged`,
+  `missed`, `unknown`), ATT&CK Navigator export, and history trend.
+- **Actaeon MCP connector** (`oniops/actaeon_link.py`, Settings > SIEM Connection > Actaeon):
+  connect Actaeon over MCP with a pairing token (write-only in `.env`) to register authorised
+  test windows automatically before running, score each test with Actaeon's layered
+  `detection_check` (including background-alert filtering and triage verdicts), and draft Sigma
+  detection rules (`draft_detection`) for missed techniques.
 
 - **SIEM authentication like other tools use** — `integrations.siem.auth`: `api_key` (Elastic
   `ApiKey`, OpenSearch 3.x API tokens, Splunk tokens; `api_key_header`/`api_key_prefix` for other

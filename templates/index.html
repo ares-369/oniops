@@ -2599,6 +2599,7 @@
       case: ['#22c55e', 'Case opened', 'Actaeon raised a case for it'],
       alert: ['#22c55e', 'Alerted', 'Actaeon stored an alert but opened no case'],
       source: ['#eab308', 'Seen by SIEM', 'the SIEM alerted; Actaeon did not take it in (or no Actaeon)'],
+      logged: ['#f97316', 'Logged, no alert', 'the SIEM logged it, but below the level that raises an alert for the SOC'],
       missed: ['#ef4444', 'Missed', 'nothing alerted'],
       unknown: ['#94a3b8', 'Not scored', 'see the note'],
     };
@@ -2663,7 +2664,7 @@
         `<a class="btn btn-sm" href="/api/purple/runs/${r.id}/navigator.json" download="oniops-purple-${r.id}.json">Navigator layer</a>`;
       const when = r.status === 'waiting' ? (r.tests.some(t => t.status === 'pending') ? `Next test at ${escH((r.next_at || '').slice(11, 16))} UTC.` : `Scoring at ${escH((r.score_at || '').slice(11, 16))} UTC.`) : '';
       const rows = r.tests.map(t => {
-        const canDraft = r.verifier === 'actaeon' && ['missed', 'source', 'alert'].includes(t.layer) && (t.techniques || []).length;
+        const canDraft = r.verifier === 'actaeon' && ['missed', 'logged', 'source', 'alert'].includes(t.layer) && (t.techniques || []).length;
         const draft = t.draft ? `<div style="margin-top:6px; font-size:12px;">Draft rule <strong>${escH((t.draft.rule || {}).title || '')}</strong> (${escH((t.draft.rule || {}).id || '')}, ${escH((t.draft.rule || {}).status || '')}) is in Actaeon's rule library for review.${t.draft.backtest ? ' Backtest: ' + escH(((t.draft.backtest.converted || []).map(c => `${c.connector || c.target || ''}: ${c.matches ?? c.count ?? '?'} match(es)`)).join('; ')) : ''}<pre style="white-space:pre-wrap; max-height:160px; overflow:auto; font-size:11px;">${escH((t.draft.rule || {}).sigma || '')}</pre></div>` : '';
         return `<tr><td>${escH(t.name)}<div style="font-size:11px; color:var(--text-dim);">${escH(t.status)}${t.source ? ' from ' + escH(t.source) : ''}${t.started ? ' at ' + escH(t.started.slice(11, 19)) : ''}</div>${draft}</td>
           <td style="font-family:monospace">${escH((t.techniques || []).join(', '))}</td><td>${t.status === 'pending' || t.status === 'running' ? escH(t.status) : layerBadge(t.layer)}${t.verdict ? '<div style="font-size:11px;">' + escH(t.verdict) + '</div>' : ''}</td>
