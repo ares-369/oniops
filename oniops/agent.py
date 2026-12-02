@@ -437,6 +437,30 @@ def _host_of(raw: str) -> str:
 
 
 # ───────────────────────── the loop ─────────────────────────
+def _verified_findings(db_path, target: str, scope: Scope) -> list[dict]:
+    """Findings for the target the ledger independently marked VERIFIED/FIXED.
+    prove_goal is gated on this so a goal is 'proven' only on real evidence."""
+    if not db_path:
+        return []
+    try:
+        ledger = FindingsLedger(db_path)
+        ip = ""
+        if target:
+            try:
+                ip = scope.resolve(_host_of(target)).ip
+            except Exception:
+                ip = ""
+        rows = ledger.list_findings(target_ip=ip) if ip else ledger.list_findings()
+    except Exception:
+        return []
+    out = []
+    for f in rows:
+        if str(f.get("status", "")).upper() in ("VERIFIED", "FIXED"):
+            out.append({"id": f.get("id"), "title": f.get("title"),
+                        "severity": f.get("severity"), "status": f.get("status")})
+    return out
+
+
 def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
               emit: Callable[[str, str, str], None] | None = None,
               max_steps: int = 8, ctl=None,
@@ -458,6 +482,10 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
         '  {"thought": "brief reasoning", "action": "<tool>", "args": { ... }}\n'
         "When you have enough to report, reply instead with:\n"
         '  {"thought": "...", "final": "a concise findings + risk summary with next steps"}\n'
+        "When the objective is PROVEN by an independently verified finding, reply instead with:\n"
+        '  {"thought": "...", "prove_goal": "what was proven, referencing the verified evidence"}\n'
+        "prove_goal is accepted ONLY if at least one finding for the target is VERIFIED "
+        "(use report_finding to validate evidence first); otherwise it is rejected.\n"
         "Rules: targets must be in scope; leverage known attack-surface context so you do not "
         "waste steps re-scanning known ports; do not repeat an identical tool call."
     )
@@ -483,12 +511,14 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
         if ctl is not None and not ctl.checkpoint():
             emit("AGENT_STOP", "ok", f"Stopped by user at step {step}")
             return {"objective": objective, "target": target, "steps": transcript,
-                    "final": "Run stopped by the operator.", "completed": False, "stopped": True}
+                    "final": "Run stopped by the operator.", "completed": False,
+                    "stopped": True, "goal_status": "stopped"}
         res = bound.chat(messages, temperature=0.1, max_tokens=500)
         reply = res.text or ""
         if res.error:
             return {"objective": objective, "target": target, "steps": transcript,
-                    "final": f"Agent stopped: LLM error ({res.error}).", "completed": False}
+                    "final": f"Agent stopped: LLM error ({res.error}).", "completed": False,
+                    "goal_status": "error"}
         act = _extract_json(reply)
         if not act:
             stall += 1
@@ -501,7 +531,29 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
         if "final" in act:
             emit("AGENT_DONE", "ok", f"Agent finished at step {step}")
             return {"objective": objective, "target": target, "steps": transcript,
-                    "final": redact_secrets(act.get("final", "")), "completed": True}
+                    "final": redact_secrets(act.get("final", "")), "completed": True,
+                    "goal_status": "reported"}
+        if "prove_goal" in act:
+            summary = redact_secrets(str(act.get("prove_goal") or ""))
+            verified = _verified_findings(db_path, target, scope)
+            if verified:
+                emit("AGENT_PROVEN", "ok",
+                     f"Goal proven at step {step} ({len(verified)} verified finding(s))")
+                return {"objective": objective, "target": target, "steps": transcript,
+                        "final": summary or "Objective proven by verified finding(s).",
+                        "completed": True, "goal_status": "proven",
+                        "verified_findings": verified}
+            stall += 1
+            emit("AGENT_STEP", "warn", f"[{step}] prove_goal rejected: no verified finding")
+            messages.append({"role": "assistant", "content": reply[:600]})
+            messages.append({"role": "user", "content": (
+                "prove_goal rejected: no independently VERIFIED finding exists for the "
+                "target yet. Use report_finding to validate concrete evidence first, then "
+                "prove_goal - or return a final object acknowledging the objective is unproven.")})
+            if stall >= 3:
+                emit("AGENT_WRAP", "warn", "Agent stalled on unproven goal claims; summarizing")
+                break
+            continue
 
         tool = str(act.get("action", "")).lower().strip()
         targs = dict(act.get("args") or {})
@@ -564,4 +616,5 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
                       max_tokens=600)
     fin = _extract_json(summ.text or "") or {}
     return {"objective": objective, "target": target, "steps": transcript,
-            "final": redact_secrets(fin.get("final") or (summ.text or "No summary produced.")), "completed": False}
+            "final": redact_secrets(fin.get("final") or (summ.text or "No summary produced.")),
+            "completed": False, "goal_status": "exhausted"}
