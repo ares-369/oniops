@@ -107,3 +107,35 @@ def test_plan_forwards_auth_header(tmp_path, monkeypatch):
     run_plan("g", "10.0.0.5", llm=llm, scope=_Scope(), runner=_Runner(),
              db_path=str(tmp_path / "a.sqlite"), auth_header="Authorization: Bearer abc")
     assert seen == ["Authorization: Bearer abc"]
+
+
+
+def test_plan_records_counter_reviewed_hypothesis(tmp_path):
+    from oniops.exploration import ExplorationStore
+    planner_bound = _Bound(['{"intents": ["probe the service"]}',
+                            '{"final": "the service returned 200"}',
+                            '{"new_intents": []}'])
+    verifier_bound = _Bound(['{"stance": "disconfirmed", "reasons": ["a 200 on a public page is benign"]}'])
+
+    class _RoleLLM:
+        def for_role(self, role):
+            return verifier_bound if role == "verifier" else planner_bound
+
+    db = str(tmp_path / "c.sqlite")
+    out = run_plan("assess", "10.0.0.5", llm=_RoleLLM(), scope=_Scope(), runner=_Runner(),
+                   db_path=db, max_intents=6, challenge=True)
+    g = ExplorationStore(db).get_graph("assess")
+    hyps = [n for n in g["nodes"] if n["kind"] == "hypothesis"]
+    assert len(hyps) == 1 and hyps[0]["status"] == "disproven"
+    assert any(e["rel"] == "yields" for e in g["edges"])
+    assert out["intents"][0]["hypothesis"] == "disproven"
+
+
+def test_plan_challenge_can_be_disabled(tmp_path):
+    from oniops.exploration import ExplorationStore
+    llm = _LLM(['{"intents": ["probe"]}', '{"final": "x"}', '{"new_intents": []}'])
+    db = str(tmp_path / "d.sqlite")
+    run_plan("noassess", "10.0.0.5", llm=llm, scope=_Scope(), runner=_Runner(),
+             db_path=db, max_intents=6, challenge=False)
+    g = ExplorationStore(db).get_graph("noassess")
+    assert [n for n in g["nodes"] if n["kind"] == "hypothesis"] == []

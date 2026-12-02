@@ -1166,11 +1166,13 @@ def api_plan_start():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
+    challenge = bool(data.get("challenge", True))
+
     def _job(ctl):
         return run_plan(objective, target, llm=llm, scope=scope,
                         runner=active_runner(), emit=emit_event, db_path=DB_PATH,
                         max_intents=max_intents, max_worker_steps=max_steps, ctl=ctl,
-                        auth_header=auth_header)
+                        auth_header=auth_header, challenge=challenge)
 
     job_id = jobs.submit("plan", {"objective": objective[:80], "target": target or "(auto)"}, _job)
     return jsonify({"job_id": job_id})

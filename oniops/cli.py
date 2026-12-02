@@ -187,6 +187,7 @@ def cli_main(argv: list[str] | None = None) -> int:
     pl.add_argument("--max-intents", type=int, default=6, help="Max investigation intents")
     pl.add_argument("--max-steps", type=int, default=6, help="Max worker steps per intent")
     pl.add_argument("--auth-header", default="", help="Authenticated session header for grey-box testing")
+    pl.add_argument("--no-challenge", action="store_true", help="Skip the counter-investigator (disconfirmation) pass")
 
     rt = sub.add_parser("retest", help="Run zero-token deterministic PoC retest on stored findings")
     rt.add_argument("--id", type=int, default=0, help="Specific finding ID to retest")
@@ -554,7 +555,8 @@ def _dispatch(ns, parser) -> int:
             ns.objective, target_ip, llm=get_llm(), scope=webui.scope, auth_header=auth,
             runner=webui.active_runner(), db_path=webui.DB_PATH,
             emit=lambda ev, st, msg: print(f"[{ev}] {msg}", file=sys.stderr),
-            max_intents=ns.max_intents, max_worker_steps=ns.max_steps)
+            max_intents=ns.max_intents, max_worker_steps=ns.max_steps,
+            challenge=not ns.no_challenge)
         print(json.dumps(res, indent=2))
         return 0
 

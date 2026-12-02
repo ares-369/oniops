@@ -67,7 +67,8 @@ def _reassess(bound, objective: str, target: str, db_path, results: list[dict]) 
 
 def run_plan(objective: str, target: str, *, llm, scope, runner,
              db_path: str | Path, emit=None, max_intents: int = 6,
-             max_worker_steps: int = 6, ctl=None, auth_header: str = "") -> dict:
+             max_worker_steps: int = 6, ctl=None, auth_header: str = "",
+             challenge: bool = True) -> dict:
     """Plan and drive a goal to an evidence-backed conclusion. Requires a
     db_path (the exploration graph is the intent queue). Returns a structured
     result including goal_status and the exploration graph."""
@@ -135,6 +136,23 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
             paused = True
             emit("PLAN_PAUSE", "warn", "Planner stopped: target noise governor paused")
             break
+
+        if challenge and wres.get("goal_status") != "proven" and (wres.get("final") or "").strip():
+            from .counter import counter_review
+            verdict = counter_review(nxt["title"], "investigation",
+                                     wres.get("final") or "", llm=llm)
+            try:
+                hyp = expl.add_node("hypothesis", str(nxt["title"])[:200],
+                                    assessment=assessment, target_ip=target or "",
+                                    status=verdict["status"],
+                                    detail="counter-investigator: " + "; ".join(verdict["reasons"]))
+                expl.add_edge(nxt["id"], hyp, "yields")
+            except Exception:
+                pass
+            results[-1]["hypothesis"] = verdict["status"]
+            results[-1]["counter_reasons"] = verdict["reasons"]
+            emit("PLAN_CHALLENGE", "busy",
+                 f"Counter-investigator: {verdict['stance']} on '{str(nxt['title'])[:50]}'")
 
         verified = _verified_findings(db_path, target, scope)
         if verified:
