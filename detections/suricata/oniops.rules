@@ -1,0 +1,13 @@
+# OniOps detection — Suricata/Snort HTTP rules
+# SID range 9200000-9200099 (local). Tune and renumber for your sensor.
+#
+# Product-specific (high confidence): OniOps deployment indicators
+alert http any any -> any any (msg:"OniOps deployment - X-ONIOPS-Role header"; flow:established,to_server; http.header; content:"X-ONIOPS-Role"; nocase; classtype:web-application-activity; sid:9200001; rev:1;)
+alert http any any -> any any (msg:"OniOps finding webhook - X-ONIOPS-Signature header"; flow:established,to_server; http.header; content:"X-ONIOPS-Signature"; nocase; classtype:web-application-activity; sid:9200002; rev:1;)
+alert http any any -> any any (msg:"OniOps finding webhook User-Agent"; flow:established,to_server; http.user_agent; content:"ONIOPS-Security-Webhook/"; startswith; classtype:web-application-activity; sid:9200003; rev:1;)
+#
+# Behavioural (medium confidence): underlying tool fingerprints against a target
+# nuclei default UA (projectdiscovery) — OniOps runs nuclei unmodified
+alert http any any -> any any (msg:"OniOps-style scan - nuclei User-Agent"; flow:established,to_server; http.user_agent; content:"Nuclei"; nocase; threshold:type threshold, track by_src, count 20, seconds 60; classtype:attempted-recon; sid:9200010; rev:1;)
+# ffuf content discovery with dirb/common.txt — many 40x/30x in a burst
+alert http any any -> any any (msg:"OniOps-style content discovery - ffuf User-Agent"; flow:established,to_server; http.user_agent; content:"Fuzz Faster U Fool"; nocase; threshold:type threshold, track by_src, count 50, seconds 60; classtype:web-application-attack; sid:9200011; rev:1;)

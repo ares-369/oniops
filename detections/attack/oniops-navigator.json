@@ -1,0 +1,92 @@
+{
+  "name": "OniOps coverage",
+  "versions": {
+    "attack": "14",
+    "navigator": "4.9.0",
+    "layer": "4.5"
+  },
+  "domain": "enterprise-attack",
+  "description": "MITRE ATT&CK techniques exercised by OniOps tooling. Generated from the OniOps detection pack.",
+  "techniques": [
+    {
+      "techniqueID": "T1595.001",
+      "score": 100,
+      "color": "#8e44ad",
+      "comment": "nmap host/block scanning (-sV --top-ports 200 -T4 --open)",
+      "enabled": true
+    },
+    {
+      "techniqueID": "T1595.002",
+      "score": 100,
+      "color": "#8e44ad",
+      "comment": "Vulnerability scanning via nuclei and nikto",
+      "enabled": true
+    },
+    {
+      "techniqueID": "T1595.003",
+      "score": 100,
+      "color": "#8e44ad",
+      "comment": "Wordlist/content scanning via ffuf (dirb/common.txt)",
+      "enabled": true
+    },
+    {
+      "techniqueID": "T1592.002",
+      "score": 100,
+      "color": "#8e44ad",
+      "comment": "Software fingerprinting via whatweb and httpx -tech-detect",
+      "enabled": true
+    },
+    {
+      "techniqueID": "T1046",
+      "score": 100,
+      "color": "#8e44ad",
+      "comment": "Network service discovery via nmap -sV",
+      "enabled": true
+    },
+    {
+      "techniqueID": "T1018",
+      "score": 100,
+      "color": "#8e44ad",
+      "comment": "Remote system discovery via enum4linux-ng -A",
+      "enabled": true
+    },
+    {
+      "techniqueID": "T1135",
+      "score": 100,
+      "color": "#8e44ad",
+      "comment": "Network share discovery via enum4linux-ng -A",
+      "enabled": true
+    },
+    {
+      "techniqueID": "T1087.002",
+      "score": 100,
+      "color": "#8e44ad",
+      "comment": "Domain account discovery via enum4linux-ng -A",
+      "enabled": true
+    },
+    {
+      "techniqueID": "T1588.005",
+      "score": 100,
+      "color": "#8e44ad",
+      "comment": "Exploit lookup via searchsploit",
+      "enabled": true
+    }
+  ],
+  "gradient": {
+    "colors": [
+      "#ffffff",
+      "#8e44ad"
+    ],
+    "minValue": 0,
+    "maxValue": 100
+  },
+  "legendItems": [
+    {
+      "label": "OniOps exercises this",
+      "color": "#8e44ad"
+    }
+  ],
+  "showTacticRowBackground": true,
+  "tacticRowBackground": "#dddddd",
+  "sorting": 0
+}

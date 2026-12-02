@@ -1,0 +1,14 @@
+indicator_type,value,context,confidence,notes
+http_header,X-ONIOPS-Role,Request header read by the OniOps API/UI to tag caller role,high,Identifies traffic to an OniOps deployment
+http_header,X-ONIOPS-Signature,HMAC-SHA256 signature on OniOps outbound finding webhooks,high,Present on alert egress to a SIEM/webhook sink
+http_user_agent,ONIOPS-Security-Webhook/0.3,User-Agent of OniOps outbound finding webhook,high,Version may change; match prefix ONIOPS-Security-Webhook/
+process_args,nmap -sV --top-ports 200 -T4 --open,OniOps fast_recon nmap profile,medium,Also typical of manual recon
+process_args,nmap -sV --version-light -F -T4 --open,OniOps light nmap profile,medium,
+process_args,nmap --script=ssl-cert,ssl-enum-ciphers,OniOps TLS inspection via nmap NSE,low,Common NSE usage
+process_args,httpx -status-code -title -tech-detect -silent,OniOps httpx probe profile,medium,projectdiscovery httpx default-ish
+process_args,nuclei -tags cve,misconfig,exposure -silent -severity low,medium,high,critical,OniOps nuclei profile,medium,Specific tag+severity combo
+process_args,ffuf -w /usr/share/wordlists/dirb/common.txt -mc 200,204,301,302,307,401,403 -t 40 -s,OniOps content-discovery profile,medium,40 threads + that mc set
+process_args,nikto -Tuning 1,2,3,b -maxtime 45s,OniOps nikto profile,medium,maxtime 45s is distinctive
+process_args,enum4linux-ng -A,OniOps SMB/AD enumeration,medium,
+process_args,whatweb --color=never -a 1,OniOps web fingerprint profile,low,aggression level 1
+behavioural,breadth-first tool chaining from one source in minutes,nmap->httpx->nuclei/ffuf/nikto in rapid sequence per discovered service,medium,Strong OniOps-style signal when combined
