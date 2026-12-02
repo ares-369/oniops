@@ -25,6 +25,7 @@ from .agent import _extract_json, _verified_findings, run_agent
 from .exploration import ExplorationStore
 from .findings import FindingsLedger
 from .jobs import current_job_id
+from .ratelimit import NoiseGovernor
 
 
 def _decompose(bound, objective: str, target: str, scope) -> list[str]:
@@ -88,7 +89,9 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
     results: list[dict] = []
     verified: list[dict] = []
     proven = False
+    paused = False
     intents_run = 0
+    governor = NoiseGovernor()
 
     while intents_run < max_intents:
         if ctl is not None and not ctl.checkpoint():
@@ -100,12 +103,17 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
         emit("PLAN_INTENT", "busy", f"[{intents_run + 1}] {nxt['title'][:80]}")
         wres = run_agent(nxt["title"], target, llm=llm, scope=scope, runner=runner,
                          emit=emit, max_steps=max_worker_steps, db_path=db_path,
-                         worker="planner-worker", ctl=ctl)
+                         worker="planner-worker", ctl=ctl, governor=governor)
         expl.set_node_status(nxt["id"], "done")
         intents_run += 1
         results.append({"intent": nxt["title"],
                         "goal_status": wres.get("goal_status"),
                         "final": (wres.get("final") or "")[:300]})
+
+        if wres.get("goal_status") == "paused":
+            paused = True
+            emit("PLAN_PAUSE", "warn", "Planner stopped: target noise governor paused")
+            break
 
         verified = _verified_findings(db_path, target, scope)
         if verified:
@@ -130,6 +138,8 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
                                finding_id=vf.get("id"))
             expl.add_edge(goal_node, fn, "proves")
         goal_status = "proven"
+    elif paused:
+        goal_status = "paused"
     elif intents_run >= max_intents and expl.next_open_intent(assessment):
         goal_status = "exhausted"
     else:

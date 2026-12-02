@@ -18,6 +18,7 @@ import base64
 import json
 import re
 import sqlite3
+import time
 import unicodedata
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -26,6 +27,7 @@ from urllib.parse import urlsplit
 
 from .findings import FindingsLedger, redact_secrets, validate_agent_finding
 from .greybox import probe_openapi, sanitize_auth_header
+from .ratelimit import response_throttle_status
 from .scope import Scope, ScopeViolation
 
 
@@ -500,7 +502,8 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
               emit: Callable[[str, str, str], None] | None = None,
               max_steps: int = 8, ctl=None,
               db_path: str | Path | None = None,
-              auth_header: str = "", worker: str = "agent") -> dict:
+              auth_header: str = "", worker: str = "agent",
+              governor=None, sleep: Callable[[float], None] | None = None) -> dict:
     emit = emit or (lambda *a, **k: None)
     clean_auth = sanitize_auth_header(auth_header) if auth_header else ""
     tool_list = "\n".join(f"- {n}: {t['desc']}" for n, t in TOOLS.items())
@@ -669,6 +672,21 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
                     tool=tool, args=targs, observation=obs)
             except Exception:
                 pass  # trace persistence must never break the assessment
+        if governor is not None:
+            governor.observe(
+                target or tool,
+                status=response_throttle_status(obs),
+                error=("tool error" in obs.lower() or "timeout" in obs.lower()),
+                blocked=("waf" in obs.lower()))
+            if governor.should_pause(target or tool):
+                emit("AGENT_PAUSE", "warn", "Noise governor paused: sustained target instability")
+                return {"objective": objective, "target": target, "steps": transcript,
+                        "final": "Paused: the target showed sustained instability "
+                                 "(429/503/errors/WAF). Reduce scope or retry later.",
+                        "completed": False, "goal_status": "paused"}
+            _delay = governor.extra_delay(target or tool)
+            if _delay:
+                (sleep or time.sleep)(_delay)
         messages.append({"role": "assistant", "content": reply[:600]})
         messages.append({"role": "user", "content": f"Observation from {tool}:\n{quarantined}\n\nNext JSON action, or a final object if done."})
         messages = compact_agent_messages(messages, keep_recent_turns=2)

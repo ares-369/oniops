@@ -24,6 +24,7 @@ import random
 import re
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -116,6 +117,72 @@ def backoff_delay(
     if jitter:
         delay = delay * (0.5 + 0.5 * rand())
     return delay
+
+
+class NoiseGovernor:
+    """Adaptive, per-target noise governor.
+
+    Observes response signals across an assessment (HTTP 429/503, connection
+    errors/timeouts, WAF blocks, latency over budget, auth lockouts) and
+    recommends a pacing level and extra inter-step delay, escalating down as
+    instability persists and recommending a pause on critical instability.
+
+    It only ever *slows* an assessment, never speeds it up, and stays
+    subordinate to the engagement rate limit. Pure/stateful: no real sleeping
+    here - the caller applies the recommended delay.
+    """
+
+    _DELAY = {"normal": 0.0, "throttled": 1.0, "minimal": 4.0, "paused": 0.0}
+
+    def __init__(self, window: int = 20, throttled_at: float = 0.15,
+                 minimal_at: float = 0.35, pause_at: float = 0.60):
+        self.window = max(4, int(window))
+        self._t, self._m, self._p = throttled_at, minimal_at, pause_at
+        self._signals: dict[str, deque] = {}
+
+    def observe(self, target: str, *, status: int | None = None, error: bool = False,
+                blocked: bool = False, latency: float | None = None,
+                latency_budget: float | None = None) -> None:
+        """Record one response signal for a target. A signal is 'bad' on a
+        429/503, a transport error/timeout, a WAF block, or latency over budget."""
+        dq = self._signals.setdefault(target or "", deque(maxlen=self.window))
+        bad = bool(
+            status in (429, 503)
+            or error
+            or blocked
+            or (latency is not None and latency_budget and latency > latency_budget)
+        )
+        dq.append(1 if bad else 0)
+
+    def _ratio(self, target: str) -> float:
+        dq = self._signals.get(target or "")
+        return (sum(dq) / len(dq)) if dq else 0.0
+
+    def level(self, target: str) -> str:
+        r = self._ratio(target)
+        if r >= self._p:
+            return "paused"
+        if r >= self._m:
+            return "minimal"
+        if r >= self._t:
+            return "throttled"
+        return "normal"
+
+    def extra_delay(self, target: str) -> float:
+        return self._DELAY[self.level(target)]
+
+    def recommended_concurrency(self, target: str, full: int) -> int:
+        lvl = self.level(target)
+        if lvl == "paused":
+            return 0
+        if lvl == "minimal":
+            return 1
+        if lvl == "throttled":
+            return max(1, int(full) // 2)
+        return int(full)
+
+    def should_pause(self, target: str) -> bool:
+        return self.level(target) == "paused"
 
 
 class Throttled(Exception):
