@@ -42,6 +42,7 @@ GATED_PREFIXES = (
     "/api/kali/install",
     "/api/chat",            # the AI operator can run tools
     "/api/validation/run",  # sends read-only requests to a target
+    "/api/purple/runs",     # runs authorised tests against a target
 )
 
 

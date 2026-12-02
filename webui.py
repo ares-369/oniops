@@ -1473,6 +1473,148 @@ def api_purple_siem_test():
         return jsonify({**settings.describe(), "ok": False, "error": str(exc)})
 
 
+# ── Purple-team runs ─────────────────────────────────────────────────────
+class _ScopeProxy:
+    """The scope in effect now (it is replaced when the config is saved)."""
+
+    def resolve(self, raw):
+        return scope.resolve(raw)
+
+
+def _purple_engine():
+    global _PURPLE
+    if _PURPLE is None:
+        from oniops.cli import _source_address
+        from oniops.purple_runs import PurpleEngine, PurpleStore
+        from oniops.siem import SIEMSettings
+
+        def _alive(jid: str) -> bool:
+            j = jobs.get(jid) or {}
+            return j.get("status") in ("queued", "running", "paused")
+
+        _PURPLE = PurpleEngine(
+            PurpleStore(DB_PATH), settings=lambda: SIEMSettings.from_config(cfg), scope=_ScopeProxy(),
+            run_assessment=lambda target, profile, ctl=None: _run_assessment(target, target, profile, ctl=ctl),
+            attack_source=lambda: _source_address(active_runner()),
+            submit=lambda kind, meta, fn: jobs.submit(kind, meta, fn, deduplicate=False),
+            emit=emit_event, job_alive=_alive)
+    return _PURPLE
+
+
+_PURPLE = None
+_PURPLE_THREAD = None
+
+
+def start_purple_scheduler(interval: float = 30.0) -> None:
+    """Advance purple-team runs and schedules in the background (web server only)."""
+    global _PURPLE_THREAD
+    if _PURPLE_THREAD is not None:
+        return
+
+    def loop():
+        while True:
+            try:
+                _purple_engine().tick()
+            except Exception:
+                logging.getLogger("oniops.purple").exception("purple tick failed")
+            time.sleep(interval)
+    _PURPLE_THREAD = threading.Thread(target=loop, daemon=True, name="oniops-purple")
+    _PURPLE_THREAD.start()
+
+
+@app.route("/api/purple/packs")
+def api_purple_packs():
+    from oniops.purple_runs import PACKS
+    from oniops.siem import SIEMSettings
+    s = SIEMSettings.from_config(cfg)
+    return jsonify({"packs": [{"id": k, "name": v["name"], "description": v["description"],
+                               "tests": [t["name"] for t in v["tests"]],
+                               "needs_attack_host": any(t["kind"] == "assessment" for t in v["tests"])}
+                              for k, v in PACKS.items()],
+                    "verifier": {"type": s.type or "", "configured": s.configured,
+                                 "kind": "actaeon" if s.type == "actaeon" else ("siem" if s.configured else "none")},
+                    "attack_host_online": bool(health_snapshot().get("kali")),
+                    "scope": list(cfg.scope.allowed_cidrs)})
+
+
+@app.route("/api/purple/runs")
+def api_purple_runs():
+    return jsonify({"runs": _purple_engine().store.runs(limit=int(request.args.get("limit", 30)))})
+
+
+@app.route("/api/purple/runs", methods=["POST"])
+def api_purple_runs_start():
+    body = request.get_json(silent=True) or {}
+    eng = _purple_engine()
+    try:
+        rid = eng.start(str(body.get("pack") or ""), str(body.get("target") or "").strip(), created_by=_current_user())
+        sid = None
+        if body.get("every_hours"):
+            hours = float(body["every_hours"])
+            if not 1 <= hours <= 24 * 31:
+                raise ValueError("every_hours must be between 1 and 744")
+            sid = eng.store.add_schedule(str(body["pack"]), eng.store.run(rid)["target"], hours,
+                                         created_by=_current_user())
+            eng.store.update_run(rid, schedule_id=sid)
+    except (ValueError, ScopeViolation) as exc:
+        return jsonify({"error": str(exc)}), 400
+    threading.Thread(target=eng.tick, daemon=True).start()
+    return jsonify({"run_id": rid, "schedule_id": sid})
+
+
+@app.route("/api/purple/runs/<int:run_id>")
+def api_purple_run_detail(run_id):
+    r = _purple_engine().store.run(run_id)
+    return (jsonify(r), 200) if r else (jsonify({"error": "no such run"}), 404)
+
+
+@app.route("/api/purple/runs/<int:run_id>/score", methods=["POST"])
+def api_purple_run_score(run_id):
+    try:
+        return jsonify(_purple_engine().score(run_id))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 404
+
+
+@app.route("/api/purple/runs/<int:run_id>/cancel", methods=["POST"])
+def api_purple_run_cancel(run_id):
+    _purple_engine().cancel(run_id)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/purple/runs/<int:run_id>/navigator.json")
+def api_purple_run_navigator(run_id):
+    from oniops.purple_team import export_navigator_layer
+    r = _purple_engine().store.run(run_id)
+    if not r:
+        return jsonify({"error": "no such run"}), 404
+    scored = [t for t in r["tests"] if t["layer"] in ("case", "alert", "source", "missed")]
+    cov = {"results": [{"name": t["name"], "techniques": t["techniques"], "detected": t["layer"] != "missed"}
+                       for t in scored],
+           "detected": sum(t["layer"] != "missed" for t in scored), "total_tests": len(scored)}
+    cov["detection_rate_pct"] = round(100.0 * cov["detected"] / len(scored), 1) if scored else 0.0
+    return jsonify(export_navigator_layer(cov, name=f"OniOps purple run #{run_id}"))
+
+
+@app.route("/api/purple/tests/<int:test_id>/draft", methods=["POST"])
+def api_purple_test_draft(test_id):
+    from oniops.siem import SIEMError
+    try:
+        return jsonify(_purple_engine().draft(test_id))
+    except (ValueError, SIEMError) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/api/purple/schedules")
+def api_purple_schedules():
+    return jsonify({"schedules": _purple_engine().store.schedules()})
+
+
+@app.route("/api/purple/schedules/<int:sid>", methods=["DELETE"])
+def api_purple_schedule_delete(sid):
+    return jsonify({"ok": _purple_engine().store.delete_schedule(sid)})
+
+
 @app.route("/api/siem/settings")
 def api_siem_settings():
     """The SIEM connection form (no secret values, only whether each one is set)."""

@@ -86,6 +86,12 @@ def main() -> None:
     app = _load_app()
     from waitress import serve
 
+    try:  # purple-team runs and schedules advance in the background while serving
+        import webui  # type: ignore
+        webui.start_purple_scheduler()
+    except Exception as exc:  # pragma: no cover
+        print(f"[OniOps] purple-team scheduler not started: {exc}", file=sys.stderr, flush=True)
+
     print(f"[OniOps] {cfg.instance_name} serving on http://{cfg.bind_host}:{cfg.bind_port}", flush=True)
     print(f"[OniOps] scope: {', '.join(cfg.scope.allowed_cidrs)}  mode={cfg.scope.mode}", flush=True)
     print(f"[OniOps] auth mode: {cfg.auth.mode}", flush=True)

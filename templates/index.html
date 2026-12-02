@@ -923,6 +923,9 @@
         <button class="nav-item" data-view="coverage" title="Coverage, Exploration &amp; Evidence">
           <span class="nav-item-left"><i class="mdi mdi-chart-bar"></i><span class="nav-label">Intelligence</span></span>
         </button>
+        <button class="nav-item" data-view="purple" title="Purple Team: did the defenders see it?">
+          <span class="nav-item-left"><i class="mdi mdi-shield-check-outline"></i><span class="nav-label">Purple Team</span></span>
+        </button>
         <button class="nav-item" data-view="arsenal" title="Attack Host Tools &amp; Installer">
           <span class="nav-item-left"><i class="mdi mdi-package-variant-closed"></i><span class="nav-label">Tools</span></span>
           <span class="nav-badge" id="navArsenalBadge"></span>
@@ -1689,6 +1692,42 @@
         </div>
       </section>
 
+      <!-- VIEW: PURPLE TEAM -->
+      <section class="view-section" id="view-purple">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Purple Team</h1>
+            <p class="page-subtitle">Run authorised tests, then check what your SIEM or Actaeon noticed: an alert, a case, or nothing.</p>
+          </div>
+          <div class="header-actions"><button class="btn" onclick="loadPurple()"><i class="mdi mdi-refresh"></i> Refresh</button></div>
+        </div>
+        <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-check-circle"></i> Setup</div></div>
+          <div class="panel-body" id="purpleSetup">&mdash;</div></div>
+        <div class="panel" style="margin-top:16px;"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-play"></i> New run</div></div>
+          <div class="panel-body">
+            <div style="display:grid; gap:10px;">
+              <select id="purplePack" class="input" aria-label="Test pack" onchange="purplePackHelp()"></select>
+              <div id="purplePackHelp" style="font-size:12px; color:var(--text-dim);"></div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <input id="purpleTarget" class="input" list="purpleTargets" style="flex:1; min-width:180px;" placeholder="In-scope target IP" aria-label="Target">
+                <datalist id="purpleTargets"></datalist>
+                <select id="purpleRepeat" class="input" style="width:auto;" aria-label="Repeat">
+                  <option value="">Once</option><option value="24">Every day</option><option value="168">Every week</option>
+                </select>
+                <button class="btn btn-primary" onclick="startPurpleRun()"><i class="mdi mdi-play"></i> Start</button>
+              </div>
+              <div id="purpleStartMsg" style="font-size:12px;"></div>
+            </div>
+          </div></div>
+        <div class="panel" style="margin-top:16px;"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-history"></i> Runs</div></div>
+          <div class="panel-body" id="purpleRuns" style="overflow-x:auto;">&mdash;</div></div>
+        <div class="panel" style="margin-top:16px; display:none;" id="purpleDetailPanel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-format-list-bulleted"></i> <span id="purpleDetailTitle">Run</span></div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;" id="purpleDetailActions"></div></div>
+          <div class="panel-body" id="purpleDetail" style="overflow-x:auto;"></div></div>
+        <div class="panel" style="margin-top:16px;"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-progress-clock"></i> Schedules</div></div>
+          <div class="panel-body" id="purpleSchedules">&mdash;</div></div>
+      </section>
+
       <!-- VIEW: SETTINGS -->
       <section class="view-section" id="view-settings">
         <div class="page-header">
@@ -1778,6 +1817,7 @@
       if (location.hash.slice(1) !== viewName) location.hash = viewName;
       if (viewName === 'graph') loadGraph();
       if (viewName === 'coverage') loadIntel();
+      if (viewName === 'purple') loadPurple();
       if (viewName === 'reports') loadScansHistory();
       if (viewName === 'arsenal') loadKaliTools();
       if (viewName === 'settings') loadSettings();
@@ -2546,12 +2586,144 @@
       splunk: 'Splunk management port, e.g. https://splunk:8089. Create a token in Settings > Tokens for a role that can search the notable index.',
       sentinel: 'Microsoft Sentinel: workspace ID, plus an app registration (tenant ID, client ID, client secret) with the Log Analytics Reader role.',
       file: 'A JSON, NDJSON or CSV alert export from any SIEM, on the OniOps server.',
+      actaeon: 'Actaeon scores purple-team runs (case, alert, seen by SIEM, missed) and drafts detections. In Actaeon open Settings > Connect a tool, create a token (operator) and paste the address and token here.',
     };
     const SIEM_AUTH = {wazuh: ['basic', 'cert'], elastic: ['api_key', 'basic', 'cert'], opensearch: ['api_key', 'basic', 'cert'],
-                       splunk: ['api_key', 'basic'], sentinel: ['oauth_client', 'api_key'], file: ['none']};
+                       splunk: ['api_key', 'basic'], sentinel: ['oauth_client', 'api_key'], file: ['none'], actaeon: ['api_key']};
     const SIEM_AUTH_LABEL = {api_key: 'API key / token', basic: 'Read-only user', cert: 'Client certificate', oauth_client: 'App registration', none: 'None'};
     const SIEM_SECRET = {api_key: ['api_key', 'API key'], basic: ['password', 'Password'], oauth_client: ['client_secret', 'Client secret']};
     let _siemView = null;
+
+    let _purplePacks = [], _purpleTimer = null, _purpleOpen = null;
+    const LAYER_INFO = {
+      case: ['#22c55e', 'Case opened', 'Actaeon raised a case for it'],
+      alert: ['#22c55e', 'Alerted', 'Actaeon stored an alert but opened no case'],
+      source: ['#eab308', 'Seen by SIEM', 'the SIEM alerted; Actaeon did not take it in (or no Actaeon)'],
+      missed: ['#ef4444', 'Missed', 'nothing alerted'],
+      unknown: ['#94a3b8', 'Not scored', 'see the note'],
+    };
+    const layerBadge = l => { const i = LAYER_INFO[l] || LAYER_INFO.unknown; return `<span class="badge" style="color:${i[0]}; border-color:${i[0]};" title="${escH(i[2])}">${escH(l ? i[1] : 'Pending')}</span>`; };
+
+    async function loadPurple() {
+      clearTimeout(_purpleTimer);
+      let p;
+      try { p = await (await fetch('/api/purple/packs')).json(); } catch (e) { return; }
+      _purplePacks = p.packs || [];
+      const sel = document.getElementById('purplePack');
+      if (!sel.options.length) sel.innerHTML = _purplePacks.map(x => `<option value="${escH(x.id)}">${escH(x.name)}</option>`).join('');
+      purplePackHelp();
+      const v = p.verifier || {};
+      const runs = (await (await fetch('/api/purple/runs')).json()).runs || [];
+      const step = (ok, text, extra = '') => `<div class="set-row"><span><i class="mdi ${ok ? 'mdi-check-circle' : 'mdi-alert-outline'}" style="color:${ok ? '#22c55e' : '#eab308'}"></i> ${text}</span><span style="font-size:12px;">${extra}</span></div>`;
+      document.getElementById('purpleSetup').innerHTML =
+        step(v.configured, v.configured ? `Defender side: <strong>${escH(v.type)}</strong>${v.kind === 'actaeon' ? ' (scores cases, can draft detections)' : ' (alert matching only)'}` : 'Connect a SIEM or Actaeon',
+             `<a href="#" onclick="switchView('settings'); return false;">Settings &rsaquo; SIEM Connection</a>`) +
+        step(p.attack_host_online, p.attack_host_online ? 'Attack host online' : 'Attack host offline: only the SSH login pack works', '') +
+        step(true, `Scope: ${escH((p.scope || []).join(', '))}`, '') +
+        step(runs.length > 0, runs.length ? `${runs.length} run(s) so far` : 'Start your first run below', '');
+      try {
+        const t = await (await fetch('/api/targets')).json();
+        const ips = (t.targets || t || []).map(x => x.target_ip || x.ip).filter(Boolean);
+        document.getElementById('purpleTargets').innerHTML = ips.map(ip => `<option value="${escH(ip)}">`).join('');
+      } catch (e) {}
+      renderPurpleRuns(runs);
+      loadPurpleSchedules();
+      if (_purpleOpen) openPurpleRun(_purpleOpen, true);
+      if (runs.some(r => ['queued', 'running', 'waiting'].includes(r.status)) && document.getElementById('view-purple').classList.contains('active'))
+        _purpleTimer = setTimeout(loadPurple, 15000);
+    }
+
+    function purplePackHelp() {
+      const p = _purplePacks.find(x => x.id === document.getElementById('purplePack').value);
+      document.getElementById('purplePackHelp').textContent = p ? `${p.description}${p.needs_attack_host ? ' Needs the attack host.' : ''}` : '';
+    }
+
+    function renderPurpleRuns(runs) {
+      const rows = runs.map(r => {
+        const s = r.summary || {};
+        const res = r.status === 'done' ? `${s.detected ?? 0}/${s.scored ?? 0} detected` : escH(r.status);
+        return `<tr style="cursor:pointer;" onclick="openPurpleRun(${Number(r.id)})"><td>#${Number(r.id)}</td><td>${escH((r.created || '').slice(0, 16).replace('T', ' '))}</td><td>${escH(r.pack_name)}</td><td style="font-family:monospace">${escH(r.target)}</td><td>${res}</td><td>${escH(r.verifier)}</td></tr>`;
+      }).join('');
+      document.getElementById('purpleRuns').innerHTML = rows
+        ? `<div class="table-wrap"><table><thead><tr><th>Run</th><th>Started</th><th>Pack</th><th>Target</th><th>Result</th><th>Scored by</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : '<div style="color:var(--text-muted);">No runs yet.</div>';
+    }
+
+    async function openPurpleRun(id, quiet) {
+      _purpleOpen = id;
+      const r = await (await fetch('/api/purple/runs/' + id)).json();
+      if (r.error) return;
+      const panel = document.getElementById('purpleDetailPanel');
+      panel.style.display = 'block';
+      document.getElementById('purpleDetailTitle').textContent = `Run #${r.id}: ${r.pack_name} on ${r.target} (${r.status})`;
+      const active = ['queued', 'running', 'waiting'].includes(r.status);
+      document.getElementById('purpleDetailActions').innerHTML =
+        (active ? `<button class="btn btn-sm" onclick="purpleAction(${r.id}, 'cancel')">Cancel</button>` : `<button class="btn btn-sm" onclick="purpleAction(${r.id}, 'score')">Score again</button>`) +
+        `<button class="btn btn-sm" onclick="purpleRerun('${escH(r.pack)}', '${escH(r.target)}')">Run again</button>` +
+        `<a class="btn btn-sm" href="/api/purple/runs/${r.id}/navigator.json" download="oniops-purple-${r.id}.json">Navigator layer</a>`;
+      const when = r.status === 'waiting' ? (r.tests.some(t => t.status === 'pending') ? `Next test at ${escH((r.next_at || '').slice(11, 16))} UTC.` : `Scoring at ${escH((r.score_at || '').slice(11, 16))} UTC.`) : '';
+      const rows = r.tests.map(t => {
+        const canDraft = r.verifier === 'actaeon' && ['missed', 'source', 'alert'].includes(t.layer) && (t.techniques || []).length;
+        const draft = t.draft ? `<div style="margin-top:6px; font-size:12px;">Draft rule <strong>${escH((t.draft.rule || {}).title || '')}</strong> (${escH((t.draft.rule || {}).id || '')}, ${escH((t.draft.rule || {}).status || '')}) is in Actaeon's rule library for review.${t.draft.backtest ? ' Backtest: ' + escH(((t.draft.backtest.converted || []).map(c => `${c.connector || c.target || ''}: ${c.matches ?? c.count ?? '?'} match(es)`)).join('; ')) : ''}<pre style="white-space:pre-wrap; max-height:160px; overflow:auto; font-size:11px;">${escH((t.draft.rule || {}).sigma || '')}</pre></div>` : '';
+        return `<tr><td>${escH(t.name)}<div style="font-size:11px; color:var(--text-dim);">${escH(t.status)}${t.source ? ' from ' + escH(t.source) : ''}${t.started ? ' at ' + escH(t.started.slice(11, 19)) : ''}</div>${draft}</td>
+          <td style="font-family:monospace">${escH((t.techniques || []).join(', '))}</td><td>${t.status === 'pending' || t.status === 'running' ? escH(t.status) : layerBadge(t.layer)}${t.verdict ? '<div style="font-size:11px;">' + escH(t.verdict) + '</div>' : ''}</td>
+          <td style="font-size:12px;">${escH((t.rules || []).slice(0, 4).join('; '))}</td><td>${t.first_alert_min == null ? '' : escH(t.first_alert_min) + ' min'}</td>
+          <td style="font-size:11.5px; color:var(--text-dim);">${escH(t.note || '')}${canDraft ? `<div><button class="btn btn-sm" style="margin-top:4px;" onclick="purpleDraft(${Number(t.id)}, this)">Draft detection</button></div>` : ''}</td></tr>`;
+      }).join('');
+      document.getElementById('purpleDetail').innerHTML = (when ? `<div style="font-size:12px; margin-bottom:8px;">${when}</div>` : '') +
+        `<div class="table-wrap"><table><thead><tr><th>Test</th><th>Technique</th><th>Result</th><th>Rules</th><th>First alert</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      if (!quiet) panel.scrollIntoView({behavior: 'smooth', block: 'start'});
+    }
+
+    async function startPurpleRun() {
+      const msg = document.getElementById('purpleStartMsg');
+      const body = {pack: document.getElementById('purplePack').value, target: document.getElementById('purpleTarget').value.trim()};
+      const rep = document.getElementById('purpleRepeat').value;
+      if (rep) body.every_hours = Number(rep);
+      if (!body.target) { msg.textContent = 'Enter a target.'; return; }
+      try {
+        const res = await fetch('/api/purple/runs', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+        const r = await res.json();
+        if (!res.ok || r.error) { msg.innerHTML = `<span style="color:var(--danger)">${escH(r.error || r.terms_required ? 'Accept the responsible-use terms first.' : res.status)}</span>`; return; }
+        msg.innerHTML = `<span style="color:#22c55e">Run #${Number(r.run_id)} started.</span>` + (r.schedule_id ? ' It will repeat on schedule.' : '');
+        _purpleOpen = r.run_id;
+        loadPurple();
+      } catch (e) { msg.textContent = 'Could not start: ' + e.message; }
+    }
+
+    function purpleRerun(pack, target) {
+      document.getElementById('purplePack').value = pack;
+      document.getElementById('purpleTarget').value = target;
+      purplePackHelp();
+      startPurpleRun();
+    }
+
+    async function purpleAction(id, action) {
+      await fetch(`/api/purple/runs/${id}/${action}`, {method: 'POST'});
+      loadPurple();
+    }
+
+    async function purpleDraft(testId, btn) {
+      btn.disabled = true; btn.textContent = 'Drafting...';
+      try {
+        const r = await (await fetch(`/api/purple/tests/${testId}/draft`, {method: 'POST'})).json();
+        if (r.error) { btn.textContent = 'Failed'; btn.title = r.error; alert(r.error); return; }
+        openPurpleRun(_purpleOpen, true);
+      } catch (e) { btn.textContent = 'Failed'; }
+    }
+
+    async function loadPurpleSchedules() {
+      const box = document.getElementById('purpleSchedules');
+      const s = (await (await fetch('/api/purple/schedules')).json()).schedules || [];
+      box.innerHTML = s.length ? s.map(x => `<div class="set-row"><span>${escH((_purplePacks.find(p => p.id === x.pack) || {}).name || x.pack)} on <span style="font-family:monospace">${escH(x.target)}</span>, every ${x.every_hours >= 168 ? 'week' : x.every_hours >= 24 ? 'day' : escH(x.every_hours) + ' h'}<div style="font-size:11px; color:var(--text-dim);">next ${escH((x.next_at || '').replace('T', ' ').slice(0, 16))} UTC</div></span><button class="btn btn-sm" onclick="purpleDelSchedule(${Number(x.id)})">Remove</button></div>`).join('')
+        : '<div style="color:var(--text-muted);">No schedules. Pick "Every day" or "Every week" when starting a run.</div>';
+    }
+
+    async function purpleDelSchedule(id) {
+      if (!confirm('Remove this schedule?')) return;
+      await fetch('/api/purple/schedules/' + id, {method: 'DELETE'});
+      loadPurpleSchedules();
+    }
 
     async function loadSiemSettings() {
       const box = document.getElementById('setSiem');
@@ -2577,8 +2749,8 @@
         else if (type === 'sentinel') {
           h += row('Workspace ID', 'siemWorkspace', val('workspace_id'), 'Log Analytics workspace ID');
         } else {
-          h += row('URL', 'siemUrl', val('url'), type === 'splunk' ? 'https://splunk:8089' : 'https://host:9200');
-          h += row(type === 'splunk' ? 'Index' : 'Index pattern', 'siemIndex', val('index'), 'default');
+          h += row(type === 'actaeon' ? 'Actaeon address' : 'URL', 'siemUrl', val('url'), type === 'splunk' ? 'https://splunk:8089' : type === 'actaeon' ? 'http://actaeon:8601/mcp' : 'https://host:9200');
+          if (type !== 'actaeon') h += row(type === 'splunk' ? 'Index' : 'Index pattern', 'siemIndex', val('index'), 'default');
         }
         if (auths.length > 1 || auths[0] !== 'none') {
           h += `<div class="set-row"><span>Sign in with</span><select class="input" id="siemAuth" aria-label="Sign-in method" style="width:58%;" onchange="renderSiemAuth()">${auths.map(a => `<option value="${a}" ${a === auth ? 'selected' : ''}>${SIEM_AUTH_LABEL[a]}</option>`).join('')}</select></div>`;
@@ -2634,7 +2806,7 @@
       msg.textContent = 'Testing (reads the last 24 hours of alerts)...';
       try {
         const r = await (await fetch('/api/siem/test', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(siemFormBody())})).json();
-        msg.innerHTML = r.ok ? `<span style="color:#22c55e">Connected.</span> ${escH(r.alerts_last_24h)} alert(s) with an ATT&amp;CK technique in the last 24 h.`
+        msg.innerHTML = r.ok ? (r.type === 'actaeon' ? `<span style="color:#22c55e">Connected to Actaeon.</span> Tools: ${escH((r.tools || []).join(', '))}.${r.can_register_tests ? '' : ' The token cannot record tests: create it with the operator role.'}` : `<span style="color:#22c55e">Connected.</span> ${escH(r.alerts_last_24h)} alert(s) with an ATT&amp;CK technique in the last 24 h.`)
                              : `<span style="color:var(--danger)">Not connected:</span> ${escH(r.error || 'unknown error')}`;
       } catch (e) { msg.textContent = 'Test failed: ' + e.message; }
     }

@@ -105,11 +105,12 @@ _API_KEY_STYLE = {
     "opensearch": ("Authorization", "ApiKey "),   # OpenSearch 3.x API tokens
     "splunk": ("Authorization", "Bearer "),       # Splunk authentication token
     "sentinel": ("Authorization", "Bearer "),     # Azure access token (prefer app registration)
+    "actaeon": ("Authorization", "Bearer "),      # token from Actaeon's Settings > Connect a tool
 }
 AUTH_METHODS = ("api_key", "oauth_client", "cert", "basic", "none")
 
 _TYPE_SCHEMA = {"wazuh": "wazuh", "opensearch": "ecs", "elastic": "ecs", "splunk": "splunk",
-                "sentinel": "sentinel", "file": "file"}
+                "sentinel": "sentinel", "file": "file", "actaeon": "file"}
 _DEFAULT_INDEX = {"wazuh": "wazuh-alerts-*", "opensearch": "*", "elastic": ".alerts-security.alerts-*",
                   "splunk": "notable", "sentinel": "SecurityAlert"}
 SIEM_TYPES = tuple(_TYPE_SCHEMA)
@@ -710,6 +711,18 @@ def fetch_for_tests(connector: SIEMConnector, tests: list[dict[str, Any]], start
     return connector.fetch_alerts(start, end, techniques=techs, hosts=hosts if all_have_hosts else None)
 
 
+class ActaeonConnector(SIEMConnector):
+    """Actaeon scores tests itself (detection_check); it does not hand out raw alerts."""
+
+    def fetch_alerts(self, start: datetime, end: datetime, *, techniques: list[str] | None = None,
+                     hosts: list[str] | None = None) -> list[dict[str, Any]]:
+        raise SIEMError("actaeon scores purple-team runs itself: use the Purple Team page or `oniops purple`")
+
+    def test(self) -> dict[str, Any]:
+        from .actaeon_link import ActaeonLink
+        return ActaeonLink(self.s).test()
+
+
 def get_connector(settings: SIEMSettings) -> SIEMConnector:
     if not settings.configured:
         raise SIEMError("No SIEM configured: set integrations.siem.type in config.yaml "
@@ -720,4 +733,6 @@ def get_connector(settings: SIEMSettings) -> SIEMConnector:
         return SplunkConnector(settings)
     if settings.type == "sentinel":
         return SentinelConnector(settings)
+    if settings.type == "actaeon":
+        return ActaeonConnector(settings)
     return FileConnector(settings)

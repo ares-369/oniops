@@ -116,6 +116,67 @@ def _har_exchange(entry: dict) -> dict:
             "resp_body": str((resp.get("content") or {}).get("text") or "")}
 
 
+def _purple_cli(ns) -> int:
+    import time as _time
+
+    from .purple_runs import PACKS, PurpleEngine, PurpleStore
+    from .siem import SIEMSettings
+    if ns.action == "packs":
+        for k, v in PACKS.items():
+            print(f"{k:10} {v['name']}\n           {v['description']}")
+        return 0
+    _ensure_checkout_importable()
+    import webui  # type: ignore
+    eng = PurpleEngine(PurpleStore(webui.DB_PATH), settings=lambda: SIEMSettings.from_config(get_config()),
+                       scope=webui.scope,
+                       run_assessment=lambda t, p, ctl=None: webui._run_assessment(t, t, p, ctl=ctl),
+                       attack_source=lambda: _source_address(webui.active_runner()), submit=None,
+                       emit=lambda stage, status, title, *a: print(f"[{stage}] {title}", file=sys.stderr))
+    if ns.action == "list":
+        for r in eng.store.runs(limit=30):
+            s = r["summary"] or {}
+            print(f"#{r['id']:<4} {r['created'][:16]}  {r['status']:9} {r['pack']:10} {r['target']:15} "
+                  f"{s.get('detected', '-')}/{s.get('scored', '-')} detected  via {r['verifier']}")
+        return 0
+    if ns.action in ("show", "score"):
+        if not ns.id:
+            print("error: --id is required", file=sys.stderr)
+            return 2
+        try:
+            r = eng.score(ns.id) if ns.action == "score" else eng.store.run(ns.id)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if not r:
+            print("error: no such run", file=sys.stderr)
+            return 2
+        print(json.dumps(r, indent=2))
+        return 0
+    try:
+        rid = eng.start(ns.pack, ns.target, created_by="cli", gap_min=ns.gap, grace_min=ns.grace)
+    except (ValueError, ScopeViolation) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"run #{rid} queued", file=sys.stderr)
+    if ns.no_wait:
+        return 0
+    try:
+        while True:
+            eng.tick()
+            r = eng.store.run(rid)
+            if r["status"] not in ("queued", "running", "waiting"):
+                break
+            nxt = r["score_at"] if not any(t["status"] == "pending" for t in r["tests"]) else r["next_at"]
+            print(f"  {r['status']}: next step at {nxt or 'now'}", file=sys.stderr)
+            _time.sleep(30)
+    except KeyboardInterrupt:
+        eng.cancel(rid)
+        print("cancelled", file=sys.stderr)
+        return 1
+    print(json.dumps(eng.store.run(rid), indent=2))
+    return 0
+
+
 def _default_db_path() -> Path:
     env_db = os.getenv("ONIOPS_DB_PATH", "").strip()
     if env_db:
@@ -403,6 +464,16 @@ def cli_main(argv: list[str] | None = None) -> int:
     es2 = sub.add_parser("engage-status", help="Phase gates (scope, recon, assess, validate, report) for an engage-init folder")
     es2.add_argument("dest", help="Engagement folder created by `oniops engage-init`")
     es2.add_argument("--db", default="", help="Path to oniops.sqlite")
+
+    pu = sub.add_parser("purple", help="Purple-team runs: run authorised tests, then ask the SIEM or Actaeon what it saw")
+    pu.add_argument("action", choices=["packs", "run", "list", "show", "score"],
+                    help="packs: list test packs; run: start a run (waits for the score); list/show/score a run")
+    pu.add_argument("--pack", default="", help="Test pack for `run` (see `oniops purple packs`)")
+    pu.add_argument("--target", default="", help="In-scope target for `run`")
+    pu.add_argument("--id", type=int, default=0, help="Run id for show/score")
+    pu.add_argument("--grace", type=float, default=10.0, help="Minutes to wait after a test before scoring it")
+    pu.add_argument("--gap", type=float, default=None, help="Minutes between tests (default depends on the verifier)")
+    pu.add_argument("--no-wait", action="store_true", help="With `run`: queue the run and return (the web server runs it)")
 
     sc = sub.add_parser("siem-check", help="Test the SIEM connection in integrations.siem (reads the last 24 h of alerts)")
     sc.add_argument("--json", action="store_true", help="Output JSON")
@@ -1053,6 +1124,9 @@ def _dispatch(ns, parser) -> int:
         from .engagement_engine import engagement_status
         print(json.dumps(engagement_status(ns.dest, Path(ns.db) if ns.db else _default_db_path()), indent=2))
         return 0
+
+    if ns.cmd == "purple":
+        return _purple_cli(ns)
 
     if ns.cmd == "siem-check":
         from .siem import SIEMError, SIEMSettings, get_connector
