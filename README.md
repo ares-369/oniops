@@ -120,6 +120,8 @@ still edit `config.yaml` (scope and attack host), see
   posture drift diffing (`GET /api/assessments/<id>/diff`). Agent-proposed findings
   require a supported category proof and matching claim title; a model-supplied
   indicator by itself is never enough to mark a vulnerability verified.
+
+  ![OniOps finding lifecycle: validate, store with hashed evidence, score, and retest later without an LLM](docs/diagrams/oniops-finding-lifecycle.png)
 - **Correlated Attack Paths & Blast Radius** — correlates open services,
   verified findings, and high-value internal ports into multi-stage attack paths
   with a `0–100` Blast Radius score.
@@ -198,6 +200,12 @@ still edit `config.yaml` (scope and attack host), see
 
 ## Architecture
 
+![OniOps architecture: clients, the controller process, the attack host and outside services](docs/diagrams/oniops-architecture.png)
+
+*One Python process. Everything that touches a target goes through the scope guard and runs tools on the attack host over SSH; the ledger holds the proof.*
+
+<details><summary>Diagram source (Mermaid)</summary>
+
 ```mermaid
 flowchart LR
     Op["Operator<br/>browser or CLI"] --> Ctrl
@@ -226,11 +234,19 @@ flowchart LR
     MCP["MCP client<br/>Claude Desktop / Code"] -.->|"read-only queries"| Ledger
 ```
 
+</details>
+
 Everything that touches a target, including retests and the agent's tool calls, goes through the
 scope guard and runs on the attack host. The optional browser crawl runs on the controller and is
 scope-checked too. AI/LLM probes go straight from the controller to the endpoint you name; they are
 rate-limited but not checked against `scope.allowed_cidrs`, because LLM endpoints are often cloud
 URLs. Only point them at endpoints you are allowed to test.
+
+### Two graphs: what exists, and what was investigated
+
+![OniOps knowledge model: the attack-surface graph and the exploration graph, linked by anchors, plus worker traces, HTTP captures and the approval log](docs/diagrams/oniops-knowledge-model.png)
+
+*The attack-surface graph is the assets; the exploration graph is how an assessment reasoned about them. Exploration nodes are anchored to the hosts and ledger findings they concern, and stay separate from verified findings.*
 
 ### Naming and layout
 
@@ -291,6 +307,10 @@ real target you still accept the responsible-use terms in the web UI.
 ---
 
 ## Step-by-step installation
+
+![OniOps deployment: operator and CLI reach the controller, which reaches the attack host over SSH and the ledger, behind a reverse proxy with SSO](docs/diagrams/oniops-deployment.png)
+
+*A typical deployment. The controller is one process; put a TLS-terminating reverse proxy with SSO in front of it when it is reachable beyond localhost.*
 
 ### Prerequisites
 
@@ -428,7 +448,7 @@ air-gapped) are covered in [`docs/install.md`](docs/install.md).
 | `config.yaml` | `$ONIOPS_CONFIG`, else `./config.yaml`, else next to the `oniops/` package | Layout, scope, attack host, LLM roles. |
 | `.env` | `./.env`, else next to the `oniops/` package | Secrets and API keys. Keep comments on their own lines. |
 | `data/` | `data/` in the checkout (`/app/data` in Docker) | SQLite ledger `oniops.sqlite` and `activity.jsonl`. Back it up with `oniops backup`. |
-| `ONIOPS_DB_PATH` | environment | Ledger path for CLI commands only (`findings`, `retest`, `diff`, `backup`, `restore`, `doctor`). The web UI always uses `data/oniops.sqlite`. |
+| `ONIOPS_DB_PATH` | environment | Overrides the ledger path for both the web UI and the CLI (`findings`, `retest`, `diff`, `backup`, `restore`, `doctor`); unset, both use `data/oniops.sqlite`. |
 | `ONIOPS_BIND_HOST` | environment | Overrides `oniops.bind_host` (Docker sets `0.0.0.0`). |
 | `ONIOPS_ALLOW_UNAUTHENTICATED_NETWORK` | environment | Set to `1` only if something else restricts access. |
 | `ONIOPS_SECRET_KEY` | `.env` | Signs sessions, manifests and webhooks. `scripts/install.sh` generates one. |
@@ -505,6 +525,10 @@ Traefik/NPM). See the Authentication section of `config.example.yaml`.
   worker per intent and stops when a finding is verified or the intent budget is spent.
 - **Intelligence** — coverage per target, the exploration graph, captured HTTP evidence (with
   replay) and the approval log for the current data.
+
+The planner turns one goal into an evidence-backed conclusion:
+
+![OniOps planner loop: a goal is split into intents, a worker runs each, and the plan finishes only when the ledger holds a verified finding](docs/diagrams/oniops-planner.png)
 - **Target Matrix / Attack Graph** — discover hosts (explicit, guarded) and see
   the surface; click a host to assess it.
 - **Tooling Arsenal** — see/install tools on the attack host.
