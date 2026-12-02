@@ -39,3 +39,11 @@ def test_coverage_and_exploration_routes(cfg_path, tmp_path, monkeypatch):
     assert expl.status_code == 200
     eg = expl.get_json()
     assert len(eg["nodes"]) == 2 and len(eg["edges"]) == 1
+
+    from oniops.traffic import TrafficStore
+    TrafficStore(str(test_db)).record_exchange(
+        url="http://10.0.0.5/login", target_ip="10.0.0.5", assessment="A1",
+        status=200, resp_body="ok")
+    tr = client.get("/api/traffic?assessment=A1")
+    assert tr.status_code == 200
+    assert len(tr.get_json()["captures"]) == 1

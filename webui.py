@@ -1268,6 +1268,19 @@ def api_exploration():
     return jsonify(exploration_graph_data(DB_PATH, request.args.get("assessment", "")))
 
 
+@app.route("/api/traffic")
+def api_traffic():
+    """Captured HTTP evidence exchanges (redacted), filterable by
+    ?assessment=, ?target= and ?finding_id=."""
+    from oniops.traffic import TrafficStore
+    fid = request.args.get("finding_id")
+    captures = TrafficStore(DB_PATH).list_captures(
+        assessment=request.args.get("assessment", ""),
+        target_ip=request.args.get("target", ""),
+        finding_id=int(fid) if (fid and fid.isdigit()) else None)
+    return jsonify({"captures": captures})
+
+
 @app.route("/api/telemetry")
 def api_telemetry():
     events = []

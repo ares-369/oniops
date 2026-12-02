@@ -84,8 +84,20 @@ class TestServerBuild:
         assert names == {
             "oniops_list_findings", "oniops_get_finding", "oniops_attack_paths",
             "oniops_coverage", "oniops_list_jobs", "oniops_exploration_graph",
-            "oniops_search_traces",
+            "oniops_search_traces", "oniops_list_captures", "oniops_get_capture",
         }
+
+
+class TestTrafficTools:
+    def test_list_and_get(self, db):
+        from oniops.traffic import TrafficStore
+        ts = TrafficStore(db)
+        rec = ts.record_exchange(url="http://app.lab/x", target_ip="10.0.0.5",
+                                 assessment="A1", status=200, resp_body="ok")
+        assert len(M.list_captures_data(db, assessment="A1")) == 1
+        got = M.get_capture_data(db, rec["evidence_id"])
+        assert got["target_ip"] == "10.0.0.5"
+        assert "error" in M.get_capture_data(db, 9999)
 
 
 class TestExplorationTools:

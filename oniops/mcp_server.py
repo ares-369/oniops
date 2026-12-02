@@ -16,6 +16,7 @@ from .exploration import ExplorationStore
 from .findings import FindingsLedger
 from .graph import build_graph
 from .jobs import JobManager
+from .traffic import TrafficStore
 
 _VERIFIED = ("VERIFIED", "FIXED")
 
@@ -99,6 +100,19 @@ def search_traces_data(db_path: str | Path, query: str,
         query, exclude_job=exclude_job or "", limit=limit)
 
 
+def list_captures_data(db_path: str | Path, assessment: str = "",
+                       target: str = "", limit: int = 100) -> list[dict]:
+    """Captured HTTP evidence exchanges (already redacted)."""
+    return TrafficStore(db_path).list_captures(
+        assessment=assessment or "", target_ip=target or "", limit=limit)
+
+
+def get_capture_data(db_path: str | Path, capture_id: int) -> dict:
+    """One captured HTTP exchange by evidence id, or an error dict."""
+    c = TrafficStore(db_path).get_capture(int(capture_id))
+    return c if c else {"error": f"no capture with id {capture_id}"}
+
+
 # --- MCP server --------------------------------------------------------------
 
 def build_server(db_path: str | Path, cidrs: list[str]):
@@ -157,6 +171,16 @@ def build_server(db_path: str | Path, cidrs: list[str]):
         """Search worker step traces by keyword to reuse prior observations
         (unverified). Optionally exclude one job id."""
         return search_traces_data(db, query, exclude_job, limit)
+
+    @server.tool()
+    def oniops_list_captures(assessment: str = "", target: str = "", limit: int = 100) -> list[dict]:
+        """List captured HTTP evidence exchanges (redacted)."""
+        return list_captures_data(db, assessment, target, limit)
+
+    @server.tool()
+    def oniops_get_capture(capture_id: int) -> dict:
+        """Fetch one captured HTTP exchange (redacted) by evidence id."""
+        return get_capture_data(db, capture_id)
 
     return server
 

@@ -179,7 +179,7 @@ def _report_finding(runner, ip, args):
     db_path = args.get("_db_path")
     if db_path:
         ledger = FindingsLedger(db_path)
-        ledger.upsert(
+        fid = ledger.upsert(
             target_ip=ip,
             port=port,
             title=title,
@@ -190,6 +190,17 @@ def _report_finding(runner, ip, args):
             repro_cmd=stored_repro,
             indicator=indicator,   # retest re-checks this on the replay output
         )
+        try:
+            from .jobs import current_job_id
+            from .traffic import TrafficStore
+            _m = re.search(r"HTTP/[\d.]+\s+(\d{3})", probe_out)
+            TrafficStore(db_path).record_exchange(
+                url=url, method="GET",
+                status=int(_m.group(1)) if _m else 0,
+                resp_headers=probe_out[:400], resp_body=probe_out,
+                target_ip=ip, finding_id=fid, assessment=current_job_id() or "")
+        except Exception:
+            pass  # evidence capture must never break finding validation
     return f"Independent validator result for '{title}' on {url}: status={status}\n{probe_out[:600]}"
 
 
