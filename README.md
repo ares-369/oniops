@@ -791,9 +791,10 @@ tools below already does what you need, it is probably the better choice today.
   unit and integration tests. `oniops mcp-audit` and `oniops validate` were also checked against a
   local MCP SDK server and a local test endpoint. `oniops agentic-bench` scores OniOps against its
   own bundled toy target, so its result says the checks work, not how well they do on real systems.
-- **Purple-team timing from history is approximate.** OniOps stores when an assessment finished,
-  so its start is taken as 20 minutes earlier; pass a tests file with exact `start`/`end` (or use
-  `assess --record`) for precise timing. Which ATT&CK technique a tool maps to is OniOps' own
+- **Purple-team timing from assessment history is approximate.** `oniops purple-report` over past
+  assessments takes start as 20 minutes before finish; use the **Purple Team** page / `oniops purple`
+  (which records exact `start`, `end` and source IP for every test) or pass a tests file with exact
+  timestamps for precise windows. Which ATT&CK technique a tool maps to is OniOps' own
   table (e.g. nmap = T1046) and may differ from how your SIEM tags the same activity.
 
 ## Acknowledgements
