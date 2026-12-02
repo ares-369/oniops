@@ -7,6 +7,40 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [0.5.0-beta] — 2026-12-02
+
+### Added
+
+- Defensive detection pack (`detections/`): Sigma and Suricata rules, a MITRE ATT&CK Navigator layer and an indicator
+  list so a blue team can detect an OniOps assessment on a network it defends.
+- An exploration graph alongside the attack-surface graph: investigation nodes (goal, intent, fact, hypothesis,
+  finding, hint) joined by typed edges and anchored to the assets and ledger findings they concern, populated as an
+  assessment runs.
+- Cross-worker trace memory: every agent step is recorded, and a `search_traces` tool lets one worker reuse another
+  worker's earlier observations without repeating the work.
+- An event-driven investigation planner (`oniops plan`, and an Investigation Planner panel in the web UI): it
+  decomposes a goal into persistent intents, runs a worker per intent, reasons from the new evidence after each, and
+  completes only when a finding is independently verified.
+- Evidence-gated goal completion: the agent marks a goal proven only when the ledger holds a verified finding for it.
+- A scope-gated HTTP traffic evidence engine: redacted, content-hashed exchanges bound to findings, with idempotent
+  (GET/HEAD) replay that re-checks scope, launchable per capture from the UI.
+- A read-only Model Context Protocol server (`oniops mcp`) exposing findings, the graphs, coverage, jobs, traces,
+  captured evidence and approval decisions.
+- Proof-of-exploit scoring on each finding, and an offline benchmark detection score (precision / recall / F1) against
+  known ground truth.
+- An adaptive target noise governor that paces down or pauses an assessment on sustained 429/503, WAF blocks, timeouts
+  or latency, subordinate to the engagement rate limit.
+- Per-intent LLM provider rotation with one-shot failover to the default provider.
+- Interception-approval records: a risk classifier and a tamper-evident decision ledger, written whenever a replay
+  issues or refuses a request.
+- An Assessment Intelligence view in the web UI (coverage, exploration lineage, captured evidence and the interception
+  log), plus launching the planner and replaying captures from the frontend.
+
+### Changed
+
+- Verification stays deterministic (a scope-checked replay), so proof is independent of which model a worker ran on.
+
+
 ## [0.4.13-beta] — 2026-11-24
 
 ### Added
