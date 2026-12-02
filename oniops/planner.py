@@ -92,10 +92,30 @@ def _reassess(bound, objective: str, target: str, db_path, results: list[dict]) 
     return _parse_intents(data.get("new_intents"))
 
 
+def _apply_steering(steering, expl, assessment: str, goal_node: int, target: str, emit) -> None:
+    """Apply operator input sent to a running plan: notes become top-priority intents,
+    priority overrides reorder the queue, and a negative priority skips an intent."""
+    for note in steering.drain_notes():
+        nid = expl.add_node("intent", f"Operator: {note}"[:300], assessment=assessment,
+                            target_ip=target or "", status="open", priority=10.0)
+        expl.add_edge(goal_node, nid, "spawns")
+        emit("PLAN_STEER", "busy", f"Operator note queued as next intent: {note[:80]}")
+    for intent_id, prio in steering.snapshot().get("priority_overrides", {}).items():
+        try:
+            iid = int(intent_id)
+        except ValueError:
+            continue
+        if prio < 0:
+            expl.set_node_status(iid, "skipped")
+        else:
+            expl.set_node_priority(iid, float(prio))
+    steering.clear_priorities()
+
+
 def run_plan(objective: str, target: str, *, llm, scope, runner,
              db_path: str | Path, emit=None, max_intents: int = 6,
              max_worker_steps: int = 6, ctl=None, auth_header: str = "",
-             challenge: bool = True) -> dict:
+             challenge: bool = True, steering=None) -> dict:
     """Plan and drive a goal to an evidence-backed conclusion. Requires a
     db_path (the exploration graph is the intent queue). Returns a structured
     result including goal_status and the exploration graph."""
@@ -137,6 +157,8 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
     paused = False
     intents_run = 0
     governor = NoiseGovernor()
+    from .engagement_engine import ModelScorecard
+    scorecard = ModelScorecard(min_samples=3)
     providers = list((getattr(llm, "configured_providers", lambda: [])()) or [])
     providers_used: list[str] = []
 
@@ -144,6 +166,8 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
         if ctl is not None and not ctl.checkpoint():
             emit("PLAN_STOP", "ok", "Stopped by operator")
             break
+        if steering is not None:
+            _apply_steering(steering, expl, assessment, goal_node, target, emit)
         nxt = expl.next_open_intent(assessment)
         if not nxt:
             break
@@ -194,6 +218,9 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
             except Exception:
                 pass
             results[-1]["hypothesis"] = verdict["status"]
+            if verdict["status"] in ("supported", "disproven"):
+                scorecard.record(pname.replace("(failover)", "") or "default",
+                                 accurate=verdict["status"] == "supported")
             results[-1]["counter_reasons"] = verdict["reasons"]
             emit("PLAN_CHALLENGE", "busy",
                  f"Counter-investigator: {verdict['stance']} on '{str(nxt['title'])[:50]}'")
@@ -249,6 +276,7 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
         "intents": results,
         "verified_findings": verified,
         "providers_used": providers_used,
+        "model_scorecard": scorecard.all_providers(),
         "contradictions": contradictions,
         "exploration": graph,
     }

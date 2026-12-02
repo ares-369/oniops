@@ -11,11 +11,8 @@ Provides:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
-import time
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -69,47 +66,6 @@ class ModelScorecard:
 
     def all_providers(self) -> list[dict[str, Any]]:
         return [self.evaluate(k) for k in sorted(self._stats)]
-
-
-# ───────────────────────── Loop Detector & Budget Guard ─────────────────────────
-
-class LoopDetector:
-    """Detects repetitive (tool, args, outcome) cycles in autonomous agent runs."""
-
-    def __init__(self, *, max_repeats: int = 3) -> None:
-        self.max_repeats = max(2, int(max_repeats))
-        self._counts: dict[str, int] = {}
-
-    def record_step(self, tool: str, args: Any, outcome: str = "") -> tuple[bool, int]:
-        canon = json.dumps({"tool": tool, "args": args, "outcome": outcome[:200]}, sort_keys=True, default=str)
-        sig = hashlib.sha256(canon.encode("utf-8", "replace")).hexdigest()[:16]
-        self._counts[sig] = self._counts.get(sig, 0) + 1
-        count = self._counts[sig]
-        return count >= self.max_repeats, count
-
-
-@dataclass
-class RunBudget:
-    """Hard step, token, and wall-clock time budget guard."""
-
-    max_steps: int = 50
-    max_tokens: int = 200_000
-    max_seconds: float = 1800.0
-    steps_used: int = 0
-    tokens_used: int = 0
-    started_at: float = field(default_factory=time.monotonic)
-
-    def consume(self, *, steps: int = 1, tokens: int = 0) -> tuple[bool, str]:
-        self.steps_used += steps
-        self.tokens_used += tokens
-        elapsed = time.monotonic() - self.started_at
-        if self.steps_used > self.max_steps:
-            return False, f"Step budget exceeded ({self.steps_used}/{self.max_steps})."
-        if self.tokens_used > self.max_tokens:
-            return False, f"Token budget exceeded ({self.tokens_used}/{self.max_tokens})."
-        if elapsed > self.max_seconds:
-            return False, f"Time budget exceeded ({elapsed:.1f}s/{self.max_seconds}s)."
-        return True, "ok"
 
 
 # ───────────────────────── Phase Quality Gates & Resumable Checkpoints ─────────────────────────
@@ -199,3 +155,50 @@ def diff_threat_model(model: dict[str, Any], observed_surface: dict[str, Any]) -
         "unmodeled_entry_points": unmodeled_entries,
         "unmodeled_mcp_tools": unmodeled_mcp,
     }
+
+
+def engagement_status(engagement_dir: Any, db_path: Any) -> dict[str, Any]:
+    """Phase gates for an ``oniops engage-init`` folder, checked against what OniOps recorded."""
+    import sqlite3
+
+    import yaml
+
+    root = Path(engagement_dir).expanduser()
+    scope_doc = yaml.safe_load((root / "scope.yaml").read_text(encoding="utf-8")) or {} \
+        if (root / "scope.yaml").exists() else {}
+    ckpt = CheckpointStore(root / "checkpoint.json").load() or {}
+    targets = [str(t) for t in scope_doc.get("allowed_targets") or []]
+    state: dict[str, Any] = {"allowed_targets": targets, "roe_approved": bool(scope_doc.get("roe_approved"))}
+
+    def _in(ip: str) -> bool:
+        import ipaddress
+        for t in targets:
+            try:
+                if ipaddress.ip_address(ip) in ipaddress.ip_network(t, strict=False):
+                    return True
+            except ValueError:
+                if ip == t:
+                    return True
+        return False
+
+    with sqlite3.connect(str(db_path)) as con:
+        con.row_factory = sqlite3.Row
+
+        def q(sql: str) -> list:
+            try:
+                return con.execute(sql).fetchall()
+            except sqlite3.Error:
+                return []
+
+        state["discovered_assets"] = [r["target_ip"] for r in q("SELECT target_ip FROM host_surface") if _in(r["target_ip"])]
+        state["executed_checks"] = [r["profile"] for r in q("SELECT target_ip, profile FROM assessments") if _in(r["target_ip"])]
+        state["findings"] = [
+            {"evidence_sha256": r["evidence_sha256"], "attack_technique": r["category"]}
+            for r in q("SELECT target_ip, evidence_sha256, category FROM findings") if _in(r["target_ip"])]
+    state["narrative_generated"] = any((root / "reports").glob("*")) if (root / "reports").exists() else False
+    gates = [evaluate_phase_gate(p, state) for p in PHASES]
+    current = next((g["phase"] for g in gates if not g["passed"]), "done")
+    return {"engagement": scope_doc.get("engagement") or ckpt.get("engagement_id") or root.name,
+            "targets": targets, "current_phase": current, "gates": gates,
+            "counts": {"assets": len(state["discovered_assets"]), "checks": len(state["executed_checks"]),
+                       "findings": len(state["findings"])}}

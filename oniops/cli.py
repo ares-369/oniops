@@ -107,6 +107,15 @@ def _parse_window(since: str, until: str) -> tuple[datetime, datetime]:
     return start, end
 
 
+def _har_exchange(entry: dict) -> dict:
+    req, resp = entry.get("request") or {}, entry.get("response") or {}
+    hdr = lambda hs: "\n".join(f"{h.get('name')}: {h.get('value')}" for h in hs or [] if isinstance(h, dict))  # noqa: E731
+    return {"method": req.get("method") or "GET", "url": req.get("url") or "",
+            "status": int(resp.get("status") or 0), "req_headers": hdr(req.get("headers")),
+            "req_body": str((req.get("postData") or {}).get("text") or ""), "resp_headers": hdr(resp.get("headers")),
+            "resp_body": str((resp.get("content") or {}).get("text") or "")}
+
+
 def _default_db_path() -> Path:
     env_db = os.getenv("ONIOPS_DB_PATH", "").strip()
     if env_db:
@@ -348,6 +357,8 @@ def cli_main(argv: list[str] | None = None) -> int:
     ida.add_argument("--cloud-iam", default="", help="Path to normalized cloud IAM JSON export")
     ida.add_argument("--provider", default="aws", choices=["aws", "azure", "gcp"], help="Cloud provider for --cloud-iam")
     ida.add_argument("--from-node", default="", help="Optional start principal ID to compute shortest escalation paths")
+    ida.add_argument("--footholds", default="", help="JSON list of footholds [{host, principal, finding_id, verified}]: "
+                     "builds attack chains from each to high-value targets")
     ida.add_argument("--output", default="", help="Write JSON report to this path")
 
     pr = sub.add_parser("purple-report", help="Check which of your authorized tests the SIEM detected; export an ATT&CK Navigator layer")
@@ -362,6 +373,36 @@ def cli_main(argv: list[str] | None = None) -> int:
     pr.add_argument("--navigator", default="", help="Optional output path for ATT&CK Navigator JSON layer")
     pr.add_argument("--output", default="", help="Write the JSON report to this path")
     pr.add_argument("--db", default="", help="Path to oniops.sqlite (for the assessment history)")
+
+    wa = sub.add_parser("web-audit", help="Passive checks of a JWT, OAuth/OIDC config, SAML response, GraphQL schema, "
+                        "gRPC config, HAR file or OniOps' captured HTTP evidence (sends no traffic)")
+    wa.add_argument("--jwt", default="", help="Token to check, or env:VAR to read it from the environment")
+    wa.add_argument("--oidc", default="", help="OAuth/OIDC discovery or client config JSON file")
+    wa.add_argument("--saml", default="", help="SAML response / assertion XML file")
+    wa.add_argument("--graphql", default="", help="GraphQL introspection result JSON file")
+    wa.add_argument("--grpc", default="", help="gRPC service config JSON file")
+    wa.add_argument("--har", default="", help="HAR file: check its requests for CSRF/SSRF/TE-CL/deserialization "
+                    "and business-logic issues")
+    wa.add_argument("--captures", action="store_true", help="Check the HTTP evidence OniOps captured itself")
+    wa.add_argument("--db", default="", help="Path to oniops.sqlite (for --captures)")
+
+    sn = sub.add_parser("snapshot", help="Save what OniOps knows about the attack surface (ports, routes, open findings)")
+    sn.add_argument("--output", required=True, help="JSON file to write")
+    sn.add_argument("--db", default="", help="Path to oniops.sqlite")
+
+    dr = sub.add_parser("drift", help="Compare a saved surface snapshot with another one (default: now) to see what changed")
+    dr.add_argument("baseline", help="Earlier snapshot from `oniops snapshot`")
+    dr.add_argument("current", nargs="?", default="", help="Later snapshot (default: build one from the database now)")
+    dr.add_argument("--db", default="", help="Path to oniops.sqlite")
+
+    sl = sub.add_parser("sla", help="Open findings past their remediation deadline (CRITICAL 7, HIGH 14, MEDIUM 30, LOW 90 days)")
+    sl.add_argument("--days", action="append", default=[], metavar="SEVERITY=DAYS", help="Override a deadline, e.g. HIGH=7")
+    sl.add_argument("--db", default="", help="Path to oniops.sqlite")
+    sl.add_argument("--fail-on-overdue", action="store_true", help="Exit 1 when anything is overdue (for CI)")
+
+    es2 = sub.add_parser("engage-status", help="Phase gates (scope, recon, assess, validate, report) for an engage-init folder")
+    es2.add_argument("dest", help="Engagement folder created by `oniops engage-init`")
+    es2.add_argument("--db", default="", help="Path to oniops.sqlite")
 
     sc = sub.add_parser("siem-check", help="Test the SIEM connection in integrations.siem (reads the last 24 h of alerts)")
     sc.add_argument("--json", action="store_true", help="Output JSON")
@@ -898,6 +939,13 @@ def _dispatch(ns, parser) -> int:
         out = g.summary()
         if ns.from_node:
             out["escalation_paths"] = g.find_escalation_paths(ns.from_node)
+        if ns.footholds:
+            from .attack_chains import AttackChainEngine
+            eng = AttackChainEngine(g)
+            for fh in json.loads(Path(ns.footholds).expanduser().read_text(encoding="utf-8")):
+                eng.add_foothold(host=str(fh.get("host", "")), principal=str(fh.get("principal", "")),
+                                 finding_id=str(fh.get("finding_id", "")), verified=bool(fh.get("verified", False)))
+            out["attack_chains"] = eng.build_chains()
         serialized = json.dumps(out, indent=2)
         if ns.output:
             Path(ns.output).expanduser().write_text(serialized + "\n", encoding="utf-8")
@@ -937,6 +985,72 @@ def _dispatch(ns, parser) -> int:
         if ns.output:
             Path(ns.output).expanduser().write_text(serialized + "\n", encoding="utf-8")
         print(serialized)
+        return 0
+
+    if ns.cmd == "web-audit":
+        from . import webapp_checks as wc
+        out: dict = {}
+        try:
+            if ns.jwt:
+                out["jwt"] = wc.audit_jwt(_kv_value(ns.jwt))
+            for key, path, fn in (("oidc", ns.oidc, wc.audit_oauth_oidc_config),
+                                  ("graphql", ns.graphql, wc.audit_graphql_schema),
+                                  ("grpc", ns.grpc, wc.audit_grpc_config)):
+                if path:
+                    out[key] = fn(json.loads(Path(path).expanduser().read_text(encoding="utf-8")))
+            if ns.saml:
+                out["saml"] = wc.audit_saml_xml(Path(ns.saml).expanduser().read_text(encoding="utf-8"))
+            exchanges: list = []
+            if ns.har:
+                har = json.loads(Path(ns.har).expanduser().read_text(encoding="utf-8"))
+                exchanges += [_har_exchange(e) for e in ((har.get("log") or {}).get("entries") or [])]
+            if ns.captures:
+                from .traffic import TrafficStore
+                exchanges += TrafficStore(Path(ns.db) if ns.db else _default_db_path()).list_captures(limit=1000)
+            if ns.har or ns.captures:
+                out["http"] = wc.audit_http_exchanges(exchanges)
+                out["business_logic"] = wc.audit_business_logic_flow(exchanges)
+        except (ValueError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if not out:
+            print("error: give at least one of --jwt, --oidc, --saml, --graphql, --grpc, --har, --captures",
+                  file=sys.stderr)
+            return 2
+        print(json.dumps(out, indent=2))
+        return 0
+
+    if ns.cmd in ("snapshot", "drift"):
+        from .continuous import build_surface_snapshot, diff_surface_snapshots
+        db_path = Path(ns.db) if ns.db else _default_db_path()
+        if ns.cmd == "snapshot":
+            snap = build_surface_snapshot(db_path)
+            Path(ns.output).expanduser().write_text(json.dumps(snap, indent=2) + "\n", encoding="utf-8")
+            print(f"saved {len(snap['ports'])} ports, {len(snap['routes'])} routes, "
+                  f"{len(snap['finding_keys'])} open findings to {ns.output}")
+            return 0
+        base = json.loads(Path(ns.baseline).expanduser().read_text(encoding="utf-8"))
+        cur = (json.loads(Path(ns.current).expanduser().read_text(encoding="utf-8")) if ns.current
+               else build_surface_snapshot(db_path))
+        res = diff_surface_snapshots(base, cur)
+        print(json.dumps(res, indent=2))
+        return 1 if res["drift_detected"] else 0
+
+    if ns.cmd == "sla":
+        from .continuous import compute_remediation_sla
+        try:
+            days = {k.strip().upper(): int(v) for k, v in (d.split("=", 1) for d in ns.days)}
+        except ValueError:
+            print("error: --days must look like HIGH=7", file=sys.stderr)
+            return 2
+        rows = FindingsLedger(Path(ns.db) if ns.db else _default_db_path()).list_findings(limit=5000)
+        res = compute_remediation_sla(rows, sla_days=days or None)
+        print(json.dumps(res, indent=2))
+        return 1 if ns.fail_on_overdue and res["overdue_count"] else 0
+
+    if ns.cmd == "engage-status":
+        from .engagement_engine import engagement_status
+        print(json.dumps(engagement_status(ns.dest, Path(ns.db) if ns.db else _default_db_path()), indent=2))
         return 0
 
     if ns.cmd == "siem-check":

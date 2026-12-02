@@ -64,7 +64,7 @@ def compute_remediation_sla(
             continue
         sev = str(f.get("severity") or "MEDIUM").upper()
         limit_days = policy.get(sev, 30)
-        created_str = str(f.get("created") or "").strip()
+        created_str = str(f.get("created") or f.get("first_seen") or "").strip()
         try:
             created_dt = datetime.fromisoformat(created_str.replace("Z", "+00:00"))
             if created_dt.tzinfo is None:
@@ -90,4 +90,53 @@ def compute_remediation_sla(
         "within_sla": within_sla,
         "overdue_count": len(overdue),
         "overdue": overdue,
+    }
+
+
+def build_surface_snapshot(db_path: Any) -> dict[str, Any]:
+    """Snapshot of what OniOps currently knows about the attack surface, for ``diff_surface_snapshots``.
+
+    ports: ``ip:port`` from assessed hosts and findings; routes: ``METHOD path`` from captured
+    HTTP evidence; finding_keys: open (not FIXED) findings as ``ip|category|title``.
+    """
+    import json
+    import sqlite3
+    from urllib.parse import urlsplit
+
+    ports: set[str] = set()
+    routes: set[str] = set()
+    keys: set[str] = set()
+    with sqlite3.connect(str(db_path)) as con:
+        con.row_factory = sqlite3.Row
+
+        def rows(sql: str) -> list:
+            try:
+                return con.execute(sql).fetchall()
+            except sqlite3.Error:
+                return []
+
+        for r in rows("SELECT target_ip, services_json FROM host_surface"):
+            try:
+                svcs = json.loads(r["services_json"] or "[]")
+            except ValueError:
+                svcs = []
+            for s in svcs if isinstance(svcs, list) else []:
+                port = s.get("port") if isinstance(s, dict) else None
+                if port:
+                    ports.add(f"{r['target_ip']}:{port}")
+        for r in rows("SELECT target_ip, port, category, title, status FROM findings"):
+            if r["port"]:
+                ports.add(f"{r['target_ip']}:{r['port']}")
+            if str(r["status"] or "").upper() not in ("FIXED", "CLOSED", "REMEDIATED"):
+                keys.add(f"{r['target_ip']}|{r['category']}|{r['title']}")
+        for r in rows("SELECT method, url FROM traffic_captures"):
+            u = urlsplit(str(r["url"] or ""))
+            if u.hostname:
+                routes.add(f"{str(r['method'] or 'GET').upper()} {u.hostname}{u.path or '/'}")
+    return {
+        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "ports": sorted(ports),
+        "routes": sorted(routes),
+        "mcp_fingerprints": {},
+        "finding_keys": sorted(keys),
     }

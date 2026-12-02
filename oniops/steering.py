@@ -54,6 +54,10 @@ class SteeringController:
         with self._lock:
             return self._state.priority_overrides.get(str(intent_id), default)
 
+    def clear_priorities(self) -> None:
+        with self._lock:
+            self._state.priority_overrides.clear()
+
     def add_note(self, note: str) -> None:
         text = str(note or "").strip()
         if text:

@@ -1168,14 +1168,52 @@ def api_plan_start():
 
     challenge = bool(data.get("challenge", True))
 
+    from oniops.steering import SteeringController
+    steering = SteeringController()
+
     def _job(ctl):
         return run_plan(objective, target, llm=llm, scope=scope,
                         runner=active_runner(), emit=emit_event, db_path=DB_PATH,
                         max_intents=max_intents, max_worker_steps=max_steps, ctl=ctl,
-                        auth_header=auth_header, challenge=challenge)
+                        auth_header=auth_header, challenge=challenge, steering=steering)
 
     job_id = jobs.submit("plan", {"objective": objective[:80], "target": target or "(auto)"}, _job)
+    _PLAN_STEERING[job_id] = steering
+    while len(_PLAN_STEERING) > 20:
+        _PLAN_STEERING.pop(next(iter(_PLAN_STEERING)))
     return jsonify({"job_id": job_id})
+
+
+_PLAN_STEERING: dict = {}
+
+
+@app.route("/api/plan/<job_id>/steering")
+def api_plan_steering(job_id):
+    """Open intents of a running plan, for the operator to reorder, skip or add to."""
+    from oniops.exploration import ExplorationStore
+    if job_id not in _PLAN_STEERING:
+        return jsonify({"error": "unknown or finished plan"}), 404
+    intents = ExplorationStore(DB_PATH).open_intents(job_id)
+    return jsonify({"job_id": job_id, "open_intents": [{"id": i["id"], "title": i["title"],
+                                                         "priority": i.get("priority")} for i in intents]})
+
+
+@app.route("/api/plan/<job_id>/steer", methods=["POST"])
+def api_plan_steer(job_id):
+    """Send a note (becomes the next intent), run an intent next, or skip one."""
+    st = _PLAN_STEERING.get(job_id)
+    if st is None:
+        return jsonify({"error": "unknown or finished plan"}), 404
+    body = request.get_json(silent=True) or {}
+    note = str(body.get("note") or "").strip()[:300]
+    if note:
+        st.add_note(note)
+    for iid in body.get("run_next") or []:
+        st.set_intent_priority(str(int(iid)), 9.0)
+    for iid in body.get("skip") or []:
+        st.set_intent_priority(str(int(iid)), -1.0)
+    emit_event("PLAN_STEER", "busy", "Operator steering received" + (f": {note[:60]}" if note else ""))
+    return jsonify({"ok": True, **st.snapshot()})
 
 
 @app.route("/api/traffic/replay", methods=["POST"])
@@ -1386,6 +1424,14 @@ def api_identity_audit():
     out = g.summary()
     from_node = str(body.get("from_node") or "").strip()
     paths = g.find_escalation_paths(from_node) if from_node else []
+    if isinstance(body.get("footholds"), list):
+        from oniops.attack_chains import AttackChainEngine
+        eng = AttackChainEngine(g)
+        for fh in body["footholds"][:50]:
+            if isinstance(fh, dict):
+                eng.add_foothold(host=str(fh.get("host", "")), principal=str(fh.get("principal", "")),
+                                 finding_id=str(fh.get("finding_id", "")), verified=bool(fh.get("verified", False)))
+        out["attack_chains"] = eng.build_chains()
     out["escalation_paths"] = paths
     hl = [paths[0]["start"], *[h["to"] for h in paths[0]["hops"]]] if paths else None
     out["graph_svg"] = render_identity_graph_svg(
@@ -1458,6 +1504,38 @@ def api_purple_run():
     cov["navigator_layer"] = export_navigator_layer(cov)
     emit_event("PURPLE", "ok", f"Purple-team check vs {settings.type}: {cov['detected']}/{cov['total_tests']} detected")
     return jsonify(cov)
+
+
+@app.route("/api/sla")
+def api_sla():
+    """Open findings past their remediation deadline."""
+    from oniops.continuous import compute_remediation_sla
+    return jsonify(compute_remediation_sla(ledger.list_findings(limit=5000)))
+
+
+@app.route("/api/webaudit", methods=["POST"])
+def api_webaudit():
+    """Passive checks of pasted material (JWT, OIDC config, SAML, GraphQL schema) or captured evidence."""
+    from oniops import webapp_checks as wc
+    from oniops.traffic import TrafficStore
+    body = request.get_json(silent=True) or {}
+    kind = str(body.get("kind") or "")
+    data = body.get("input")
+    try:
+        if kind == "jwt":
+            return jsonify(wc.audit_jwt(str(data or "")))
+        if kind == "oidc" and isinstance(data, dict):
+            return jsonify(wc.audit_oauth_oidc_config(data))
+        if kind == "saml":
+            return jsonify(wc.audit_saml_xml(str(data or "")))
+        if kind == "graphql" and isinstance(data, dict):
+            return jsonify(wc.audit_graphql_schema(data))
+        if kind == "captures":
+            ex = TrafficStore(DB_PATH).list_captures(limit=1000)
+            return jsonify({"http": wc.audit_http_exchanges(ex), "business_logic": wc.audit_business_logic_flow(ex)})
+    except (ValueError, TypeError) as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"error": "kind must be jwt, oidc, saml, graphql or captures (with matching input)"}), 400
 
 
 @app.route("/api/triage/gate")

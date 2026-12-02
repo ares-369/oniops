@@ -151,6 +151,11 @@ class ExplorationStore:
         edges = [e for e in edges if e["src_id"] in ids and e["dst_id"] in ids] if assessment else edges
         return {"nodes": node_rows, "edges": edges}
 
+    def set_node_priority(self, node_id: int, priority: float) -> None:
+        with self._conn() as con:
+            con.execute("UPDATE exploration_nodes SET priority=? WHERE id=?", (float(priority), int(node_id)))
+            con.commit()
+
     def set_node_status(self, node_id: int, status: str) -> None:
         with self._conn() as con:
             con.execute("UPDATE exploration_nodes SET status=? WHERE id=?",

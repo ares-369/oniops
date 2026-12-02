@@ -1316,6 +1316,11 @@
                   <option value="identity">Identity graph (BloodHound / K8s RBAC / cloud IAM JSON)</option>
                   <option value="purple">Purple-team coverage (tests + SIEM alerts JSON)</option>
                   <option value="surface">Rank attack surface (assets JSON)</option>
+                  <option value="jwt">Check a JWT (paste the token)</option>
+                  <option value="oidc">Check an OAuth/OIDC config (discovery JSON)</option>
+                  <option value="saml">Check a SAML response (XML)</option>
+                  <option value="graphql">Check a GraphQL schema (introspection JSON)</option>
+                  <option value="captures">Check OniOps' captured HTTP evidence</option>
                 </select>
                 <textarea id="labInput" class="input" rows="6" style="font-family:monospace; font-size:12px;" aria-label="Analysis input JSON"></textarea>
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -1670,6 +1675,13 @@
               <div><label style="display:block; font-size:11.5px; color:var(--text-muted); margin-bottom:5px; font-weight:600;">Steps/intent</label><select id="planMaxSteps" aria-label="Steps per intent" class="select"><option>4</option><option selected>6</option><option>8</option></select></div>
               <div style="flex:1; min-width:200px;"><label style="display:block; font-size:11.5px; color:var(--text-muted); margin-bottom:5px; font-weight:600;">Grey-box auth header (optional)</label><input id="planAuthHeader" aria-label="Optional authenticated header for the planner" class="input" style="width:100%;" placeholder="Authorization: Bearer ... or Cookie: ..." /></div>
               <button class="btn btn-primary" id="planRunBtn" onclick="runPlan()"><i class="mdi mdi-play"></i> Run Plan</button>
+            </div>
+            <div id="planSteer" style="display:none; margin-top:12px;">
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <input id="planNote" class="input" style="flex:1; min-width:200px;" aria-label="Note to the running plan" placeholder="Steer the running plan, e.g. check the /admin API next">
+                <button class="btn" onclick="sendPlanNote()"><i class="mdi mdi-send"></i> Send</button>
+              </div>
+              <div id="planIntents" style="margin-top:8px; font-size:12.5px;"></div>
             </div>
             <div id="planLog" class="terminal-box" style="min-height:100px; max-height:320px; overflow:auto; margin-top:12px;">No plan yet. Enter a goal and Run Plan.</div>
             <div id="planFinal" style="color:var(--text-muted); margin-top:12px;">&mdash;</div>
@@ -2040,8 +2052,14 @@
             {from: 'IT_OPS@CORP.LOCAL', to: 'DOMAIN ADMINS@CORP.LOCAL', relation: 'GenericAll'}
           ]
         },
-        from_node: 'svc_web@CORP.LOCAL'
+        from_node: 'svc_web@CORP.LOCAL',
+        footholds: [{host: '10.0.0.150', principal: 'svc_web@CORP.LOCAL', finding_id: '1', verified: true}]
       },
+      jwt: 'eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyMSIsInJvbGUiOiJhZG1pbiJ9.',
+      oidc: {issuer: 'https://idp.lab', authorization_endpoint: 'https://idp.lab/auth', response_types_supported: ['code', 'token'], code_challenge_methods_supported: ['plain']},
+      saml: '<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"><saml:Subject>user1</saml:Subject></saml:Assertion></samlp:Response>',
+      graphql: {data: {__schema: {mutationType: {name: 'Mutation'}, types: [{name: 'Mutation', fields: [{name: 'deleteUser', args: [{name: 'id'}]}]}]}}},
+      captures: '(uses the HTTP evidence OniOps captured; no input needed)',
       purple: {
         tests: [{id: 't1', name: 'Recon Scan', technique: 'T1046'}, {id: 't2', name: 'MCP Poisoning', technique: 'T1059'}, {id: 't3', name: 'Kerberoast', technique: 'T1558.003'}],
         alerts: [{technique: 'T1046', rule_id: 'wazuh-5710'}, {technique: 'T1059', rule_id: 'sigma-oniops-agentic'}]
@@ -2058,18 +2076,36 @@
 
     function labLoadSample() {
       const mode = document.getElementById('labMode').value;
-      document.getElementById('labInput').value = JSON.stringify(LAB_SAMPLES[mode], null, 2);
+      const v = LAB_SAMPLES[mode];
+      document.getElementById('labInput').value = typeof v === 'string' ? v : JSON.stringify(v, null, 2);
     }
 
     async function runLab() {
       const mode = document.getElementById('labMode').value;
       const box = document.getElementById('identityPurpleBox');
+      if (['jwt', 'saml', 'oidc', 'graphql', 'captures'].includes(mode)) return runWebAudit(mode, box);
       let payload;
       try { payload = JSON.parse(document.getElementById('labInput').value || '{}'); }
       catch (e) { box.textContent = 'Input must be JSON: ' + e.message; return; }
       if (mode === 'identity') return runIdentityDemo(payload);
       if (mode === 'purple') return runPurpleDemo(payload);
       return runSurfaceRankDemo(payload);
+    }
+
+    async function runWebAudit(kind, box) {
+      const raw = document.getElementById('labInput').value.trim();
+      let input = raw;
+      if (kind === 'oidc' || kind === 'graphql') {
+        try { input = JSON.parse(raw || '{}'); } catch (e) { box.textContent = 'Input must be JSON: ' + e.message; return; }
+      }
+      try {
+        const d = await (await fetch('/api/webaudit', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({kind, input})})).json();
+        if (d.error) { box.textContent = 'Error: ' + d.error; return; }
+        const fs = [...(d.findings || []), ...((d.http || {}).findings || []), ...((d.business_logic || {}).findings || [])];
+        box.innerHTML = fs.length
+          ? `<ul style="font-size:12.5px; margin:0 0 0 18px;">${fs.map(f => `<li><strong>${escH(f.severity || '')}</strong> ${escH(f.detail || f.id || '')}</li>`).join('')}</ul>`
+          : '<div>No issues found.</div>';
+      } catch (e) { box.textContent = 'Check failed: ' + e.message; }
     }
 
     async function runIdentityDemo(payload) {
@@ -2082,7 +2118,8 @@
         });
         const data = await res.json();
         const fl = (data.findings || []).map(f => `<li>${escH(f.severity)}: ${escH(f.detail)}</li>`).join('');
-        const pl = (data.escalation_paths || []).map(p => `<li>${escH(p.start)} &rarr; ${escH(p.target)} (${escH(p.hop_count)} hops)</li>`).join('');
+        const pl = (data.escalation_paths || []).map(p => `<li>${escH(p.start)} &rarr; ${escH(p.target)} (${escH(p.hop_count)} hops)</li>`).join('')
+          + (data.attack_chains || []).map(c => `<li>Chain: ${escH(c.foothold_host)} as ${escH(c.foothold_principal)} &rarr; ${escH(c.target)} (${escH(c.status)})</li>`).join('');
         box.innerHTML = (data.graph_svg || '') + `<div style="font-size:11.5px;margin-top:6px;">Nodes: ${escH(data.node_count)} | Findings: ${escH(data.finding_count)} | Escalation paths: ${(data.escalation_paths||[]).length}</div>`
           + (fl ? `<ul style="font-size:12px;margin:8px 0 0 18px;">${fl}</ul>` : '') + (pl ? `<ul style="font-size:12px;margin:6px 0 0 18px;">${pl}</ul>` : '');
       } catch (e) { box.textContent = 'Identity audit error.'; }
@@ -2110,7 +2147,10 @@
         const rows = (data.findings || []).map(f =>
           `<tr><td>${escH(f.title)}</td><td><span class="badge badge-neutral">${escH((f.vrt||{}).priority || 'P4')}</span></td><td>${escH((f.vrt||{}).cwe || '')}</td><td>${escH(f.score)}</td><td>${f.ready ? '<span style="color:#22c55e">READY</span>' : '<span style="color:#f59e0b">NEEDS WORK</span>'}</td></tr>`
         ).join('');
-        box.innerHTML = `<div style="font-size:12px;margin-bottom:8px;">Ready to report: <strong>${data.ready || 0} / ${data.total || 0}</strong></div>`
+        let sla = null;
+        try { sla = await (await fetch('/api/sla')).json(); } catch (e) {}
+        const slaLine = sla ? `<div style="font-size:12px;margin-bottom:8px;">Remediation deadlines: <strong style="color:${sla.overdue_count ? '#ef4444' : '#22c55e'}">${escH(sla.overdue_count)} overdue</strong>, ${escH(sla.within_sla)} within deadline, ${escH(sla.closed)} fixed${(sla.overdue||[]).length ? ' &middot; ' + sla.overdue.slice(0, 5).map(o => escH(o.title) + ' (' + escH(o.age_days) + '/' + escH(o.sla_days) + ' d)').join('; ') : ''}</div>` : '';
+        box.innerHTML = slaLine + `<div style="font-size:12px;margin-bottom:8px;">Ready to report: <strong>${data.ready || 0} / ${data.total || 0}</strong></div>`
           + (rows ? `<div class="table-wrap"><table><thead><tr><th>Finding</th><th>VRT</th><th>CWE</th><th>Gate</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>` : 'No findings in ledger yet.');
       } catch (e) { box.textContent = 'Triage gate error.'; }
     }
@@ -2529,6 +2569,8 @@
         if (r.error) { document.getElementById('planLog').textContent = 'ERROR: ' + r.error; return; }
         const jid = r.job_id; let data = null;
         renderCtl('planCtl', jid);
+        window._planJob = jid;
+        document.getElementById('planSteer').style.display = 'block';
         for (let i = 0; i < 200; i++) {
           await sleep(2000);
           const j = await (await fetch('/api/job/' + jid)).json();
@@ -2536,6 +2578,7 @@
           const steps = (tv.events || []).filter(e => (e.stage || '').startsWith('PLAN') || (e.stage || '').startsWith('AGENT')).slice(0, 18).reverse().map(e => `[${e.stage}] ${e.title}`).join('\n');
           document.getElementById('planStatus').textContent = j.status;
           if (steps) document.getElementById('planLog').textContent = steps;
+          if (i % 2 === 0) loadPlanIntents(jid);
           if (j.status === 'done' || j.status === 'cancelled') { data = j.result; break; }
           if (j.status === 'error') { document.getElementById('planLog').textContent = 'ERROR: ' + (j.error || 'failed'); return; }
         }
@@ -2545,14 +2588,40 @@
         document.getElementById('planLog').textContent = intents || '(no intents run)';
         const vf = (data.verified_findings || []).map(f => `- ${f.title} (${f.severity}, ${f.status})`).join('\n');
         const used = (data.providers_used || []).join(', ');
-        window._lastPlanMd = `# OniOps Plan\n\n**Goal:** ${data.objective || ''}\n**Target:** ${data.target || '-'}\n**Outcome:** ${data.goal_status}\n**Intents run:** ${data.intents_run}\n**Providers:** ${used || 'default'}\n\n## Verified findings\n${vf || '_none_'}\n`;
+        const sc = (data.model_scorecard || []).map(p => `${p.provider}: ${p.accurate}/${p.total} conclusions held up under the counter-check`).join('; ');
+        window._lastPlanMd = `# OniOps Plan\n\n**Goal:** ${data.objective || ''}\n**Target:** ${data.target || '-'}\n**Outcome:** ${data.goal_status}\n**Intents run:** ${data.intents_run}\n**Providers:** ${used || 'default'}\n${sc ? '**Model check:** ' + sc + '\n' : ''}\n## Verified findings\n${vf || '_none_'}\n`;
         document.getElementById('planFinal').innerHTML = renderMarkdown(window._lastPlanMd);
       } catch (e) {
         document.getElementById('planLog').textContent = 'Request failed: ' + e;
       } finally {
         btn.disabled = false; btn.innerHTML = '<i class="mdi mdi-play"></i> Run Plan';
         clearCtl('planCtl');
+        window._planJob = null;
+        document.getElementById('planSteer').style.display = 'none';
       }
+    }
+
+    async function loadPlanIntents(jid) {
+      const box = document.getElementById('planIntents');
+      try {
+        const d = await (await fetch('/api/plan/' + jid + '/steering')).json();
+        if (d.error) { box.textContent = ''; return; }
+        box.innerHTML = (d.open_intents || []).map(it => `<div style="display:flex; gap:6px; align-items:center; margin:4px 0;"><span style="flex:1;">${escH(it.title)}</span><button class="btn btn-sm" onclick="steerPlan({run_next:[${Number(it.id)}]})">Run next</button><button class="btn btn-sm" onclick="steerPlan({skip:[${Number(it.id)}]})">Skip</button></div>`).join('') || '<span style="color:var(--text-dim);">No queued intents.</span>';
+      } catch (e) {}
+    }
+
+    async function steerPlan(body) {
+      if (!window._planJob) return;
+      await fetch('/api/plan/' + window._planJob + '/steer', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      loadPlanIntents(window._planJob);
+    }
+
+    async function sendPlanNote() {
+      const el = document.getElementById('planNote');
+      const note = el.value.trim();
+      if (!note) return;
+      await steerPlan({note});
+      el.value = '';
     }
 
     async function replayCapture(id) {

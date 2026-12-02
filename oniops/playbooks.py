@@ -81,6 +81,19 @@ def validate_playbook(data: dict) -> dict:
             raise ValueError(
                 f"Playbook '{pid}' uses {cmd[0]}, which requires safety: intrusive."
             )
+        if cmd[0] == "hydra":
+            from .attack_chains import check_lockout_safe
+            try:
+                planned = int(s.get("max_attempts_per_account"))
+                threshold = int(s.get("lockout_threshold"))
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"Step '{sname}' in '{pid}' runs hydra and must set max_attempts_per_account "
+                    "and lockout_threshold (the target's account-lockout limit).") from None
+            ok, why = check_lockout_safe(lockout_threshold=threshold, attempts_planned=planned,
+                                         safety_margin=int(s.get("lockout_margin", 2)))
+            if not ok:
+                raise ValueError(f"Step '{sname}' in '{pid}': {why}")
         if not any("{target}" in arg for arg in cmd[1:]):
             raise ValueError(f"Step '{sname}' in '{pid}' must include the {{target}} placeholder.")
         timeout = max(5, min(int(s.get("timeout", 60) or 60), 180))

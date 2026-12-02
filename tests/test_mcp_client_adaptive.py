@@ -7,9 +7,7 @@ import pytest
 from oniops import adaptive_ai, mcp_client
 from oniops.engagement_engine import (
     CheckpointStore,
-    LoopDetector,
     ModelScorecard,
-    RunBudget,
     diff_threat_model,
     evaluate_phase_gate,
 )
@@ -72,7 +70,7 @@ def test_adaptive_redteam_and_benchmark_scoring():
     assert score["f1"] == 1.0
 
 
-def test_model_scorecard_loop_detector_budget_gates_and_threat_model(tmp_path):
+def test_model_scorecard_gates_and_threat_model(tmp_path):
     sc = ModelScorecard(max_error_upper_bound=0.25, min_samples=10)
     assert sc.evaluate("ollama")["trusted"] is False
     for _ in range(18):
@@ -81,15 +79,6 @@ def test_model_scorecard_loop_detector_budget_gates_and_threat_model(tmp_path):
     for _ in range(5):
         sc.record("weak", accurate=False)
     assert sc.evaluate("weak")["trusted"] is False
-
-    ld = LoopDetector(max_repeats=3)
-    assert ld.record_step("nmap", {"target": "10.0.0.1"}, "err")[0] is False
-    assert ld.record_step("nmap", {"target": "10.0.0.1"}, "err")[0] is False
-    assert ld.record_step("nmap", {"target": "10.0.0.1"}, "err")[0] is True
-
-    budget = RunBudget(max_steps=2, max_tokens=100)
-    assert budget.consume(steps=1, tokens=50)[0] is True
-    assert budget.consume(steps=1, tokens=60)[0] is False
 
     assert evaluate_phase_gate("scope", {"allowed_targets": ["10.0.0.0/24"], "roe_approved": True})["passed"] is True
     assert evaluate_phase_gate("validate", {"findings": [{"title": "x"}]})["passed"] is False
