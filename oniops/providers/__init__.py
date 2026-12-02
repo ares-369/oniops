@@ -72,6 +72,14 @@ class LLM:
         model = rc.get("model") or prov.default_model
         return BoundModel(provider=prov, model=model)
 
+    def for_provider(self, name: str, role: str = "planner") -> BoundModel:
+        """Bind a specific provider, keeping the role's model where it names this
+        provider, else the provider's default. Used for per-intent rotation."""
+        prov = self.provider(name)
+        rc = self.cfg.role_cfg(role)
+        model = (rc.get("model") if rc.get("provider") == name else "") or prov.default_model
+        return BoundModel(provider=prov, model=model)
+
     def configured_providers(self) -> list[str]:
         provs = (self.cfg.llm.get("providers") or {}).keys()
         return list(provs)

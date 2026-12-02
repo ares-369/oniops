@@ -503,7 +503,8 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
               max_steps: int = 8, ctl=None,
               db_path: str | Path | None = None,
               auth_header: str = "", worker: str = "agent",
-              governor=None, sleep: Callable[[float], None] | None = None) -> dict:
+              governor=None, sleep: Callable[[float], None] | None = None,
+              bound=None) -> dict:
     emit = emit or (lambda *a, **k: None)
     clean_auth = sanitize_auth_header(auth_header) if auth_header else ""
     tool_list = "\n".join(f"- {n}: {t['desc']}" for n, t in TOOLS.items())
@@ -556,7 +557,7 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
     transcript: list[dict] = []
     seen: set[str] = set()
     stall = 0  # consecutive non-advancing turns (bad JSON / repeat / unknown tool)
-    bound = llm.for_role("planner")
+    bound = bound or llm.for_role("planner")
 
     emit("AGENT_START", "busy", f"Autonomous agent: {objective[:80]}")
     for step in range(1, max_steps + 1):

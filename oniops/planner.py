@@ -92,6 +92,8 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
     paused = False
     intents_run = 0
     governor = NoiseGovernor()
+    providers = list((getattr(llm, "configured_providers", lambda: [])()) or [])
+    providers_used: list[str] = []
 
     while intents_run < max_intents:
         if ctl is not None and not ctl.checkpoint():
@@ -100,13 +102,30 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
         nxt = expl.next_open_intent(assessment)
         if not nxt:
             break
-        emit("PLAN_INTENT", "busy", f"[{intents_run + 1}] {nxt['title'][:80]}")
+        pname = ""
+        bnd = None
+        if len(providers) > 1:
+            pname = providers[intents_run % len(providers)]
+            try:
+                bnd = llm.for_provider(pname, "planner")
+            except Exception:
+                bnd, pname = None, ""
+        emit("PLAN_INTENT", "busy",
+             f"[{intents_run + 1}] {nxt['title'][:80]}" + (f" via {pname}" if pname else ""))
         wres = run_agent(nxt["title"], target, llm=llm, scope=scope, runner=runner,
                          emit=emit, max_steps=max_worker_steps, db_path=db_path,
-                         worker="planner-worker", ctl=ctl, governor=governor)
+                         worker="planner-worker", ctl=ctl, governor=governor, bound=bnd)
+        if wres.get("goal_status") == "error" and bnd is not None:
+            emit("PLAN_FAILOVER", "warn", f"Provider {pname} failed; retrying on default")
+            wres = run_agent(nxt["title"], target, llm=llm, scope=scope, runner=runner,
+                             emit=emit, max_steps=max_worker_steps, db_path=db_path,
+                             worker="planner-worker", ctl=ctl, governor=governor)
+            pname = f"{pname}(failover)" if pname else ""
+        if pname:
+            providers_used.append(pname)
         expl.set_node_status(nxt["id"], "done")
         intents_run += 1
-        results.append({"intent": nxt["title"],
+        results.append({"intent": nxt["title"], "provider": pname,
                         "goal_status": wres.get("goal_status"),
                         "final": (wres.get("final") or "")[:300]})
 
@@ -153,5 +172,6 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
         "intents_run": intents_run,
         "intents": results,
         "verified_findings": verified,
+        "providers_used": providers_used,
         "exploration": expl.get_graph(assessment),
     }
