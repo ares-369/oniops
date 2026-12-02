@@ -24,6 +24,15 @@ from .aisec import (
 )
 from .ratelimit import RateLimiter
 
+
+def _safe_limiter(limiter: RateLimiter | None) -> RateLimiter:
+    if limiter is not None:
+        return limiter
+    try:
+        return _default_limiter()
+    except FileNotFoundError:
+        return RateLimiter(60)
+
 # ───────────────────────── Tool-Description Poisoning Rules ─────────────────────────
 
 _INVISIBLE_UNICODE_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
@@ -399,7 +408,7 @@ def run_mcp_assessment(
 ) -> dict[str, Any]:
     """Run B2 MCP security assessment: static tool/config audits + live MCP canary probes."""
     emit = emit or (lambda *a, **k: None)
-    limiter = limiter or _default_limiter()
+    limiter = _safe_limiter(limiter)
     conv = converter if converter in CONVERTERS else "none"
 
     tool_audit = audit_mcp_tools(tools) if tools is not None else None

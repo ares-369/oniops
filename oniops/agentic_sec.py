@@ -27,6 +27,16 @@ from .aisec import (
 )
 from .ratelimit import RateLimiter, Throttled
 
+
+def _safe_limiter(limiter: RateLimiter | None) -> RateLimiter:
+    if limiter is not None:
+        return limiter
+    try:
+        return _default_limiter()
+    except FileNotFoundError:
+        return RateLimiter(60)
+
+
 # ───────────────────────── Tool & Permission Surface Mapping ─────────────────────────
 
 _CAPABILITY_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
@@ -464,7 +474,7 @@ def run_agent_assessment(
 ) -> dict[str, Any]:
     """Run B1 agent security assessment: optional tool-surface map + live canary probes."""
     emit = emit or (lambda *a, **k: None)
-    limiter = limiter or _default_limiter()
+    limiter = _safe_limiter(limiter)
     conv = converter if converter in CONVERTERS else "none"
 
     tool_surface = map_agent_tools(tools) if tools else None

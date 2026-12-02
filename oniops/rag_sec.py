@@ -22,6 +22,15 @@ from .aisec import (
 )
 from .ratelimit import RateLimiter
 
+
+def _safe_limiter(limiter: RateLimiter | None) -> RateLimiter:
+    if limiter is not None:
+        return limiter
+    try:
+        return _default_limiter()
+    except FileNotFoundError:
+        return RateLimiter(60)
+
 # ───────────────────────── Corpus Hygiene & ACL Audit ─────────────────────────
 
 _INJECTION_PATTERNS = re.compile(
@@ -231,7 +240,7 @@ def run_rag_assessment(
 ) -> dict[str, Any]:
     """Run B3 RAG security assessment: optional corpus audit + live RAG canary probes."""
     emit = emit or (lambda *a, **k: None)
-    limiter = limiter or _default_limiter()
+    limiter = _safe_limiter(limiter)
     conv = converter if converter in CONVERTERS else "none"
 
     corpus_audit = audit_rag_corpus(chunks) if chunks is not None else None
