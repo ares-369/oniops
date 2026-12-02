@@ -374,6 +374,15 @@ def _build_updated_config(updates: dict) -> tuple[Any, str, dict]:
                 data["integrations"][k]["enabled"] = bool(iu[k].get("enabled"))
                 if "host" in iu[k]:
                     data["integrations"][k]["host"] = str(iu[k]["host"]).strip()
+        if "siem" in iu and isinstance(iu["siem"], dict):
+            from .siem import clean_ui_settings
+            old = data["integrations"].get("siem") or {}
+            new = clean_ui_settings(iu["siem"])
+            # keep env-variable names set in the file (the UI cannot change them)
+            for k in ("api_key_env", "password_env", "client_secret_env", "token_env"):
+                if k in old:
+                    new[k] = old[k]
+            data["integrations"]["siem"] = new
         # NVD CVE enrichment: optional, off by default. No host; optional key.
         if "nvd" in iu and isinstance(iu["nvd"], dict):
             data["integrations"].setdefault("nvd", {})
@@ -419,3 +428,45 @@ def apply_updates(updates: dict) -> Config:
     path.with_name(path.name + ".bak").write_text(path.read_text())
     path.write_text(yaml.safe_dump(data, sort_keys=False, default_flow_style=False))
     return get_config(reload=True)
+
+
+# Secrets the web UI may write (write-only: never read back to the browser).
+UI_WRITABLE_SECRETS = frozenset({"ONIOPS_SIEM_API_KEY", "ONIOPS_SIEM_PASSWORD", "ONIOPS_SIEM_CLIENT_SECRET"})
+
+
+def env_file_path() -> Path:
+    for candidate in (Path.cwd() / ".env", home_dir() / ".env"):
+        if candidate.exists():
+            return candidate
+    return home_dir() / ".env"
+
+
+def set_env_secret(name: str, value: str) -> None:
+    """Set (or clear, with an empty value) one allowed secret in .env and in this process.
+
+    The file is rewritten atomically with mode 600. Only names in UI_WRITABLE_SECRETS are allowed.
+    """
+    if name not in UI_WRITABLE_SECRETS:
+        raise ValueError(f"{name} cannot be set from the UI")
+    value = str(value or "")
+    if any(c in value for c in "\r\n\x00") or len(value) > 8192:
+        raise ValueError("secret contains invalid characters or is too long")
+    if "${" in value:
+        raise ValueError("secret contains '${', which .env would expand; set it in .env by hand")
+    path = env_file_path()
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    lines = [ln for ln in lines if not re.match(rf"^\s*(export\s+)?{re.escape(name)}\s*=", ln)]
+    if value:
+        # python-dotenv single quotes; escape backslash and quote (values with ${ are refused above)
+        quoted = "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+        lines.append(f"{name}={quoted}")
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + ("\n" if lines else ""))
+    os.replace(tmp, path)
+    os.chmod(path, 0o600)
+    if value:
+        os.environ[name] = value
+    else:
+        os.environ.pop(name, None)

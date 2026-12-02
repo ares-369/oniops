@@ -1473,6 +1473,58 @@ def api_purple_siem_test():
         return jsonify({**settings.describe(), "ok": False, "error": str(exc)})
 
 
+@app.route("/api/siem/settings")
+def api_siem_settings():
+    """The SIEM connection form (no secret values, only whether each one is set)."""
+    from oniops.siem import SIEMSettings, ui_view
+    return jsonify(ui_view(SIEMSettings.from_config(cfg)))
+
+
+def _siem_secret_from(body: dict) -> tuple[str, str]:
+    from oniops.siem import SECRET_ENV
+    sec = body.get("secret") if isinstance(body.get("secret"), dict) else {}
+    kind = str(sec.get("kind") or "")
+    if kind and kind not in SECRET_ENV:
+        raise ValueError("secret kind must be api_key, password or client_secret")
+    return (SECRET_ENV[kind], str(sec.get("value") or "")) if kind else ("", "")
+
+
+@app.route("/api/siem/settings", methods=["POST"])
+def api_siem_settings_save():
+    """Save the SIEM connection: settings into config.yaml, the secret (if given) into .env."""
+    from oniops.config import set_env_secret
+    body = request.get_json(silent=True) or {}
+    try:
+        env_name, value = _siem_secret_from(body)
+        apply_updates({"integrations": {"siem": body.get("settings") or {}}})
+        if env_name and (value or body.get("secret", {}).get("clear")):
+            set_env_secret(env_name, value)
+    except Exception as exc:
+        return jsonify({"error": f"Rejected: {exc}"}), 400
+    _reload_config()
+    emit_event("CONFIG", "ok", "SIEM connection updated from the UI")
+    from oniops.siem import SIEMSettings, ui_view
+    return jsonify({"ok": True, **ui_view(SIEMSettings.from_config(cfg))})
+
+
+@app.route("/api/siem/test", methods=["POST"])
+def api_siem_test_unsaved():
+    """Test the connection with the values in the form, before saving them."""
+    from oniops.siem import SIEMError, SIEMSettings, clean_ui_settings, get_connector
+    body = request.get_json(silent=True) or {}
+    try:
+        settings = SIEMSettings.from_dict(clean_ui_settings(body.get("settings") or {}))
+        env_name, value = _siem_secret_from(body)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    if env_name and value:
+        settings.overrides[env_name] = value
+    try:
+        return jsonify({**settings.describe(), **get_connector(settings).test()})
+    except SIEMError as exc:
+        return jsonify({**settings.describe(), "ok": False, "error": str(exc)})
+
+
 @app.route("/api/purple/run", methods=["POST"])
 def api_purple_run():
     """Match OniOps' own recent assessments (or posted tests) with alerts from the configured SIEM."""

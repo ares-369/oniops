@@ -1275,7 +1275,7 @@
             <span class="badge badge-neutral" id="siemBadge">&mdash;</span>
           </div>
           <div class="panel-body">
-            <div style="font-size:12.5px; color:var(--text-dim); margin-bottom:10px;">Matches the assessments OniOps ran with the alerts your SIEM raised (same ATT&amp;CK technique, inside the time window, same host). Configure the SIEM in Settings under <code>integrations.siem</code>.</div>
+            <div style="font-size:12.5px; color:var(--text-dim); margin-bottom:10px;">Matches the assessments OniOps ran with the alerts your SIEM raised (same ATT&amp;CK technique, inside the time window, same host). Connect your SIEM in <a href="#" onclick="document.querySelector('[data-view=settings]').click(); return false;">Settings &rsaquo; SIEM Connection</a>.</div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
               <label style="font-size:12px; color:var(--text-dim);">Look back
                 <select id="purpleHours" class="input" style="width:auto; display:inline-block; margin-left:4px;" aria-label="Look-back window">
@@ -1718,6 +1718,10 @@
           <div class="panel">
             <div class="panel-header"><div class="panel-title"><i class="mdi mdi-connection"></i> Integrations</div></div>
             <div class="panel-body" id="setIntegrations"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-header"><div class="panel-title"><i class="mdi mdi-shield-check-outline"></i> SIEM Connection (purple team)</div><span class="badge badge-neutral" id="siemSetBadge">&mdash;</span></div>
+            <div class="panel-body" id="setSiem">&mdash;</div>
           </div>
           <div class="panel">
             <div class="panel-header"><div class="panel-title"><i class="mdi mdi-information-outline"></i> About</div></div>
@@ -2370,6 +2374,7 @@
     }
 
     async function loadSettings() {
+      loadSiemSettings();
       try {
         const [s, cfg] = await Promise.all([
           (await fetch('/api/settings')).json(),
@@ -2534,6 +2539,121 @@
       });
       await saveConfig({llm: {roles}});
     }
+    const SIEM_HELP = {
+      wazuh: 'Wazuh indexer, e.g. https://wazuh-indexer:9200. It has no API keys: use a read-only user (Indexer management > Security) or a client certificate.',
+      elastic: 'Elasticsearch, e.g. https://es:9200. Create an API key in Kibana > Stack Management > API keys with read on .alerts-security.alerts-* and paste the encoded key.',
+      opensearch: 'OpenSearch, e.g. https://opensearch:9200. OpenSearch 3.x API token, or a read-only user / client certificate on 2.x.',
+      splunk: 'Splunk management port, e.g. https://splunk:8089. Create a token in Settings > Tokens for a role that can search the notable index.',
+      sentinel: 'Microsoft Sentinel: workspace ID, plus an app registration (tenant ID, client ID, client secret) with the Log Analytics Reader role.',
+      file: 'A JSON, NDJSON or CSV alert export from any SIEM, on the OniOps server.',
+    };
+    const SIEM_AUTH = {wazuh: ['basic', 'cert'], elastic: ['api_key', 'basic', 'cert'], opensearch: ['api_key', 'basic', 'cert'],
+                       splunk: ['api_key', 'basic'], sentinel: ['oauth_client', 'api_key'], file: ['none']};
+    const SIEM_AUTH_LABEL = {api_key: 'API key / token', basic: 'Read-only user', cert: 'Client certificate', oauth_client: 'App registration', none: 'None'};
+    const SIEM_SECRET = {api_key: ['api_key', 'API key'], basic: ['password', 'Password'], oauth_client: ['client_secret', 'Client secret']};
+    let _siemView = null;
+
+    async function loadSiemSettings() {
+      const box = document.getElementById('setSiem');
+      if (!box) return;
+      try { _siemView = await (await fetch('/api/siem/settings')).json(); } catch (e) { box.textContent = 'Could not load.'; return; }
+      if (_siemView.error) { box.textContent = _siemView.error; return; }
+      document.getElementById('siemSetBadge').textContent = _siemView.configured ? _siemView.type + (_siemView.auth !== 'none' ? ' · ' + (SIEM_AUTH_LABEL[_siemView.auth] || _siemView.auth) : '') : 'not connected';
+      renderSiemForm(_siemView.type || '');
+    }
+
+    function renderSiemForm(type) {
+      const v = _siemView || {};
+      const same = type === v.type;
+      const val = k => same ? escH(v[k] || '') : '';
+      const auths = SIEM_AUTH[type] || [];
+      const auth = (same && auths.includes(v.auth)) ? v.auth : (auths[0] || 'none');
+      const row = (label, id, value, ph, extra = '') => `<div class="set-row"><span>${label}</span><input class="input" id="${id}" aria-label="${label}" value="${value}" placeholder="${ph}" style="width:58%; font-size:12px;" ${extra}/></div>`;
+      let h = `<div class="set-row"><span>SIEM</span><select class="input" id="siemType" aria-label="SIEM type" style="width:58%;" onchange="renderSiemForm(this.value)">
+        <option value="">Not connected</option>${(v.types || []).map(t => `<option value="${t}" ${t === type ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`;
+      if (type) {
+        h += `<div style="font-size:11.5px; color:var(--text-dim); margin:4px 0 8px;">${escH(SIEM_HELP[type] || '')}</div>`;
+        if (type === 'file') h += row('Alert file path', 'siemPath', val('path'), '/opt/oniops/alerts.ndjson');
+        else if (type === 'sentinel') {
+          h += row('Workspace ID', 'siemWorkspace', val('workspace_id'), 'Log Analytics workspace ID');
+        } else {
+          h += row('URL', 'siemUrl', val('url'), type === 'splunk' ? 'https://splunk:8089' : 'https://host:9200');
+          h += row(type === 'splunk' ? 'Index' : 'Index pattern', 'siemIndex', val('index'), 'default');
+        }
+        if (auths.length > 1 || auths[0] !== 'none') {
+          h += `<div class="set-row"><span>Sign in with</span><select class="input" id="siemAuth" aria-label="Sign-in method" style="width:58%;" onchange="renderSiemAuth()">${auths.map(a => `<option value="${a}" ${a === auth ? 'selected' : ''}>${SIEM_AUTH_LABEL[a]}</option>`).join('')}</select></div>`;
+          h += `<div id="siemAuthFields"></div>`;
+        }
+        if (type !== 'file') {
+          const vt = same ? v.verify_tls_value : true;
+          h += `<div class="set-row"><span>Verify TLS certificate</span><span style="display:flex; gap:6px; align-items:center; width:58%;"><input type="checkbox" id="siemVerify" aria-label="Verify TLS" ${vt !== false && vt !== 'false' ? 'checked' : ''}/><input class="input" id="siemCa" aria-label="CA certificate path" value="${typeof vt === 'string' && vt !== 'false' ? escH(vt) : ''}" placeholder="CA file path (optional)" style="flex:1; font-size:12px;"/></span></div>`;
+        }
+      }
+      h += `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;"><button class="btn btn-sm" onclick="siemTest()"><i class="mdi mdi-lan-connect"></i> Test</button><button class="btn btn-sm btn-primary" onclick="siemSave()">Save</button></div><div id="siemSetMsg" style="font-size:12px; margin-top:8px;"></div>`;
+      document.getElementById('setSiem').innerHTML = h;
+      if (document.getElementById('siemAuth')) renderSiemAuth();
+    }
+
+    function renderSiemAuth() {
+      const v = _siemView || {};
+      const type = document.getElementById('siemType').value;
+      const same = type === v.type;
+      const auth = document.getElementById('siemAuth').value;
+      const val = k => same ? escH(v[k] || '') : '';
+      const row = (label, id, value, ph, t = 'text') => `<div class="set-row"><span>${label}</span><input class="input" type="${t}" id="${id}" aria-label="${label}" value="${value}" placeholder="${ph}" autocomplete="off" style="width:58%; font-size:12px;"/></div>`;
+      let h = '';
+      if (auth === 'basic') h += row('Username', 'siemUser', val('username'), 'read-only user');
+      if (auth === 'cert') { h += row('Certificate file', 'siemCert', val('cert_file'), '/opt/oniops/secrets/siem.pem'); h += row('Key file', 'siemKey', val('key_file'), '/opt/oniops/secrets/siem-key.pem'); }
+      if (auth === 'oauth_client') { h += row('Tenant ID', 'siemTenant', val('tenant_id'), 'Directory (tenant) ID'); h += row('Client ID', 'siemClient', val('client_id'), 'Application (client) ID'); }
+      const sec = SIEM_SECRET[auth];
+      if (sec) {
+        const isSet = (v.secrets_set || {})[sec[0]];
+        h += row(sec[1], 'siemSecret', '', isSet ? 'saved (leave empty to keep)' : 'not set', 'password');
+      }
+      document.getElementById('siemAuthFields').innerHTML = h;
+    }
+
+    function siemFormBody() {
+      const g = id => (document.getElementById(id) || {}).value;
+      const type = g('siemType') || '';
+      const auth = g('siemAuth') || (type === 'file' ? 'none' : '');
+      const verifyEl = document.getElementById('siemVerify');
+      const ca = (g('siemCa') || '').trim();
+      const settings = {type, auth, url: g('siemUrl'), index: g('siemIndex'), path: g('siemPath'), workspace_id: g('siemWorkspace'),
+        username: g('siemUser'), cert_file: g('siemCert'), key_file: g('siemKey'), tenant_id: g('siemTenant'), client_id: g('siemClient'),
+        verify_tls: verifyEl ? (verifyEl.checked ? (ca || true) : false) : true};
+      const body = {settings};
+      const sec = SIEM_SECRET[auth];
+      const secVal = g('siemSecret');
+      if (sec && secVal) body.secret = {kind: sec[0], value: secVal};
+      return body;
+    }
+
+    async function siemTest() {
+      const msg = document.getElementById('siemSetMsg');
+      msg.textContent = 'Testing (reads the last 24 hours of alerts)...';
+      try {
+        const r = await (await fetch('/api/siem/test', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(siemFormBody())})).json();
+        msg.innerHTML = r.ok ? `<span style="color:#22c55e">Connected.</span> ${escH(r.alerts_last_24h)} alert(s) with an ATT&amp;CK technique in the last 24 h.`
+                             : `<span style="color:var(--danger)">Not connected:</span> ${escH(r.error || 'unknown error')}`;
+      } catch (e) { msg.textContent = 'Test failed: ' + e.message; }
+    }
+
+    async function siemSave() {
+      const msg = document.getElementById('siemSetMsg');
+      try {
+        const sent = siemFormBody();
+        const res = await fetch('/api/siem/settings', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(sent)});
+        const r = await res.json();
+        if (!res.ok || r.error) { msg.innerHTML = `<span style="color:var(--danger)">${escH(r.error || res.status)}</span>`; return; }
+        _siemView = r;
+        renderSiemForm(r.type || '');
+        document.getElementById('siemSetMsg').innerHTML = '<span style="color:#22c55e">Saved.</span>' + (sent.secret ? ' The secret is stored in .env on the server and is never shown again.' : '');
+        document.getElementById('siemSetBadge').textContent = r.configured ? r.type + (r.auth !== 'none' ? ' · ' + (SIEM_AUTH_LABEL[r.auth] || r.auth) : '') : 'not connected';
+        loadSiemBadge();
+      } catch (e) { msg.textContent = 'Save failed: ' + e.message; }
+    }
+
     async function saveIntegrations() {
       const integrations = {};
       ['misp','caldera'].forEach(k => {

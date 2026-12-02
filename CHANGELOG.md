@@ -17,6 +17,13 @@ behaviour may still change between releases.
   `ONIOPS_SIEM_PASSWORD`). `siem-check` and the UI show the method and whether its credential is
   present, never the value. Asking for an API key on Wazuh gives a clear error, since its indexer
   has no API keys.
+- **SIEM Connection in Settings** — admins connect a SIEM from the web UI: the form shows only the
+  fields and sign-in methods each SIEM supports, with a hint on where to create the key; *Test*
+  checks the unsaved values; *Save* writes the settings to `config.yaml` and the key to `.env`
+  (mode 600, write-only, never returned). `GET/POST /api/siem/settings`, `POST /api/siem/test`
+  (admin only). The UI cannot change which environment variable a key is read from.
+- An unexpected reply from a SIEM (e.g. a URL that is not its API) is reported as a clear error
+  instead of a server error.
 
 ## [0.8.0-beta] — 2026-12-02
 

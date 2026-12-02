@@ -143,6 +143,11 @@ class SIEMSettings:
     timeout: int = 30
     max_alerts: int = 2000
     field_map: dict[str, Any] = field(default_factory=dict)
+    # Unsaved secrets for "test before save" (never written anywhere).
+    overrides: dict[str, str] = field(default_factory=dict, repr=False)
+
+    def env(self, name: str) -> str:
+        return self.overrides.get(name) or os.getenv(name, "") or ""
 
     @classmethod
     def from_config(cls, cfg: Any) -> SIEMSettings:
@@ -185,7 +190,7 @@ class SIEMSettings:
         return self.type in _TYPE_SCHEMA
 
     def api_key(self) -> str:
-        return os.getenv(self.api_key_env, "") or os.getenv(self.token_env, "")
+        return self.env(self.api_key_env) or self.env(self.token_env)
 
     def auth_method(self) -> str:
         """The auth method in use: the configured one, or the first one whose settings are present."""
@@ -228,12 +233,73 @@ class SIEMSettings:
         if m == "api_key":
             return bool(self.api_key())
         if m == "oauth_client":
-            return bool(os.getenv(self.client_secret_env))
+            return bool(self.env(self.client_secret_env))
         if m == "cert":
             return bool(self.cert_file and Path(self.cert_file).expanduser().exists())
         if m == "basic":
-            return bool(self.username and os.getenv(self.password_env))
+            return bool(self.username and self.env(self.password_env))
         return m == "none"
+
+
+# Which .env variable holds each kind of secret the UI can set (names are fixed:
+# the UI cannot point a key at another environment variable).
+SECRET_ENV = {"api_key": "ONIOPS_SIEM_API_KEY", "password": "ONIOPS_SIEM_PASSWORD",
+              "client_secret": "ONIOPS_SIEM_CLIENT_SECRET"}
+_UI_TEXT_FIELDS = ("url", "index", "username", "api_key_header", "tenant_id", "client_id", "workspace_id",
+                   "cert_file", "key_file", "path", "query")
+
+
+def clean_ui_settings(raw: dict[str, Any]) -> dict[str, Any]:
+    """Validate SIEM settings sent from the web UI. Raises ValueError on bad input."""
+    raw = raw or {}
+    typ = str(raw.get("type") or "").strip().lower()
+    if typ and typ not in _TYPE_SCHEMA:
+        raise ValueError(f"siem type must be one of: {', '.join(SIEM_TYPES)}")
+    auth = str(raw.get("auth") or "").strip().lower()
+    if auth and auth not in AUTH_METHODS:
+        raise ValueError(f"siem auth must be one of: {', '.join(AUTH_METHODS)}")
+    out: dict[str, Any] = {"type": typ, "auth": auth}
+    for k in _UI_TEXT_FIELDS:
+        v = str(raw.get(k) or "").strip()
+        if any(c in v for c in "\r\n\x00") or len(v) > 2000:
+            raise ValueError(f"siem {k} is not a valid value")
+        if v:
+            out[k] = v
+    if out.get("url"):
+        if not re.match(r"^https?://[^\s/]+", out["url"]):
+            raise ValueError("siem url must start with http:// or https://")
+        out["url"] = out["url"].rstrip("/")
+    if "api_key_prefix" in raw and raw.get("api_key_prefix") is not None:
+        out["api_key_prefix"] = str(raw["api_key_prefix"])[:40]
+    vt = raw.get("verify_tls", True)
+    out["verify_tls"] = vt if isinstance(vt, bool) else (str(vt).strip() or True)
+    try:
+        out["max_alerts"] = max(1, min(int(raw.get("max_alerts") or 2000), 20000))
+        out["timeout"] = max(5, min(int(raw.get("timeout") or 30), 300))
+    except (TypeError, ValueError):
+        raise ValueError("siem max_alerts and timeout must be numbers") from None
+    fm = raw.get("field_map") or {}
+    if not isinstance(fm, dict) or not all(isinstance(k, str) and isinstance(v, (str, list)) for k, v in fm.items()):
+        raise ValueError("siem field_map must map names to field paths")
+    if fm:
+        out["field_map"] = fm
+    return out
+
+
+def ui_view(settings: SIEMSettings) -> dict[str, Any]:
+    """Everything the Settings form needs, without secret values."""
+    return {
+        **settings.describe(),
+        "auth_setting": settings.auth,
+        **{k: getattr(settings, k) for k in _UI_TEXT_FIELDS},
+        "api_key_prefix": settings.api_key_prefix,
+        "verify_tls_value": settings.verify_tls,
+        "max_alerts": settings.max_alerts,
+        "timeout": settings.timeout,
+        "secrets_set": {kind: bool(os.getenv(env)) for kind, env in SECRET_ENV.items()},
+        "types": list(SIEM_TYPES),
+        "auth_methods": list(AUTH_METHODS),
+    }
 
 
 # ── helpers ──────────────────────────────────────────────────────────────
@@ -377,7 +443,7 @@ class SIEMConnector:
         if m == "basic":
             if not self.s.username:
                 raise SIEMError(f"{self.s.type}: auth is basic but username is not set")
-            return {}, (self.s.username, os.getenv(self.s.password_env, "")), None
+            return {}, (self.s.username, self.s.env(self.s.password_env)), None
         return {}, None, None
 
     def _client_credentials_token(self) -> str:
@@ -385,7 +451,7 @@ class SIEMConnector:
         import time
         if self._oauth_token and time.time() < self._oauth_expiry - 60:
             return self._oauth_token
-        secret = os.getenv(self.s.client_secret_env, "")
+        secret = self.s.env(self.s.client_secret_env)
         if not (self.s.tenant_id and self.s.client_id and secret):
             raise SIEMError(f"{self.s.type}: oauth_client needs tenant_id, client_id and {self.s.client_secret_env}")
         try:
@@ -453,7 +519,13 @@ class SIEMConnector:
 
     def test(self) -> dict[str, Any]:
         end = datetime.now(timezone.utc)
-        alerts = self.fetch_alerts(end - timedelta(hours=24), end)
+        try:
+            alerts = self.fetch_alerts(end - timedelta(hours=24), end)
+        except SIEMError:
+            raise
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise SIEMError(f"{self.s.type}: unexpected response ({type(exc).__name__}); "
+                            "check the URL points at the SIEM's API") from exc
         with_tech = sum(1 for a in alerts if a["techniques"])
         return {"ok": True, "type": self.s.type, "alerts_last_24h": len(alerts),
                 "with_attack_technique": with_tech, "capped": len(alerts) >= self.s.max_alerts}

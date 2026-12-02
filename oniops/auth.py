@@ -33,7 +33,8 @@ _LOGIN_BUCKETS: dict[str, list[float]] = {}
 _LOGIN_MAX_ATTEMPTS = 10
 _LOGIN_WINDOW_SEC = 60.0
 _VALID_ROLES = {"viewer", "operator", "admin"}
-_ADMIN_ONLY_PATHS = {"/api/config", "/api/config/preview", "/api/kali/install", "/api/host"}
+_ADMIN_ONLY_PATHS = {"/api/config", "/api/config/preview", "/api/kali/install", "/api/host",
+                     "/api/siem/settings", "/api/siem/test"}
 # Reads that are NOT safe for every role: the full database export (findings,
 # evidence, stored replay credentials, terms-acceptance log) is admin-only.
 _ADMIN_ONLY_READ_PATHS = {"/api/backup/download"}
