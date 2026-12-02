@@ -3,4 +3,4 @@
 A provider-agnostic, scope-locked autonomous red-team framework.
 """
 
-__version__ = "1.1.1-beta"
+__version__ = "1.2.0-beta"

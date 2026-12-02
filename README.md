@@ -42,6 +42,7 @@ two seconds). It shows the workflow, not real-world detection. Rebuild it with
 | Attack-Surface Graph & Analytics | Findings Ledger & Retest |
 | --- | --- |
 | ![Attack Graph](docs/screenshots/oniops_graph.png) | ![Findings Ledger & Reports](docs/screenshots/oniops_reports.png) |
+| ![Assessment Intelligence & Live SVG Charts](docs/screenshots/oniops_intelligence.png) | ![Agentic AI / MCP / RAG Red Team](docs/screenshots/oniops_aisec.png) |
 
 ---
 

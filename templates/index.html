@@ -1257,11 +1257,11 @@
             <button class="btn" onclick="loadIntel()"><i class="mdi mdi-refresh"></i> Refresh</button>
           </div>
         </div>
-        <div class="set-grid" style="grid-template-columns: 1fr 1fr; margin-bottom:16px;">
+        <div class="set-grid" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); margin-bottom:16px;">
           <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-shield-check-outline"></i> Findings by Status</div></div><div class="panel-body"><div id="covStatus" style="color:var(--text-muted);">&mdash;</div></div></div>
           <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-alert-outline"></i> Findings by Severity</div></div><div class="panel-body"><div id="covSeverity" style="color:var(--text-muted);">&mdash;</div></div></div>
         </div>
-        <div class="set-grid" style="grid-template-columns: 1fr 1fr; margin-bottom:16px;">
+        <div class="set-grid" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); margin-bottom:16px;">
           <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-chart-donut"></i> Severity Distribution</div></div><div class="panel-body" id="chartSeverityDonut" style="min-height:190px;color:var(--text-muted);">&mdash;</div></div>
           <div class="panel"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-chart-bar"></i> Verification Coverage</div></div><div class="panel-body" id="chartCoverageGauge" style="min-height:190px;color:var(--text-muted);">&mdash;</div></div>
         </div>
@@ -1269,7 +1269,26 @@
         <div class="panel" style="margin-top:16px;"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-graph-outline"></i> Exploration Lineage</div><span class="badge badge-neutral" id="explStats">&mdash;</span></div><div class="panel-body" id="explList" style="color:var(--text-muted);">&mdash;</div></div>
         <div class="panel" style="margin-top:16px;"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-compare-horizontal"></i> Captured HTTP Evidence</div><span class="badge badge-neutral" id="trafStats">&mdash;</span></div><div class="panel-body" id="trafList" style="color:var(--text-muted);">&mdash;</div></div>
         <div class="panel" style="margin-top:16px;"><div class="panel-header"><div class="panel-title"><i class="mdi mdi-format-list-bulleted"></i> Interception &amp; Approval Log</div><span class="badge badge-neutral" id="apprStats">&mdash;</span></div><div class="panel-body" id="apprList" style="color:var(--text-muted);">&mdash;</div></div>
-      </section>
+              <div class="set-grid" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); margin-top:16px;">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><i class="mdi mdi-shield-check-outline"></i> Validation Templates (0.8)</div>
+              <button class="btn" onclick="loadValidationTemplates()"><i class="mdi mdi-refresh"></i></button>
+            </div>
+            <div class="panel-body" id="valTemplatesBox" style="color:var(--text-muted);">&mdash;</div>
+          </div>
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title"><i class="mdi mdi-chart-bar"></i> Identity &amp; Purple-Team Quick Lab (0.9–1.0)</div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button class="btn" onclick="runIdentityDemo()">Identity Graph</button>
+                <button class="btn" onclick="runPurpleDemo()">Purple Scorecard</button>
+              </div>
+            </div>
+            <div class="panel-body" id="identityPurpleBox" style="color:var(--text-muted); overflow-x:auto;">Click Identity Graph or Purple Scorecard to render live SVG analysis.</div>
+          </div>
+        </div>
+</section>
 
       <!-- VIEW 4: KALI ARSENAL & TOOL INSTALLER -->
       <section class="view-section" id="view-arsenal">
@@ -1461,7 +1480,14 @@
             </table>
           </div>
         </div>
-      </section>
+              <div class="panel" style="margin-top:16px;">
+          <div class="panel-header">
+            <div class="panel-title"><i class="mdi mdi-file-document-outline"></i> Attack Narrative Storyline (1.0)</div>
+            <button class="btn" onclick="loadAttackNarrative()"><i class="mdi mdi-refresh"></i> Generate Narrative</button>
+          </div>
+          <div class="panel-body"><pre id="narrativeBox" style="white-space:pre-wrap; font-size:12px; color:var(--text-muted); margin:0;">Click Generate Narrative to build a chronological evidence storyline from the ledger.</pre></div>
+        </div>
+</section>
       <!-- VIEW: AI SECURITY & GRC -->
       <section class="view-section" id="view-aisec">
         <div class="page-header">
@@ -1534,7 +1560,20 @@
           <div class="panel-header"><div class="panel-title"><i class="mdi mdi-file-document-outline"></i> GRC Report</div><div style="display:flex; gap:8px;"><button class="btn btn-sm" onclick="downloadText('oniops-aisec-grc.md', window._lastAisecMd || '')"><i class="mdi mdi-download"></i> .md</button><button class="btn btn-sm" onclick="downloadPdf('oniops-aisec-grc.pdf', 'OniOps AI / LLM Red Team & GRC Report', window._lastAisecMd || '')"><i class="mdi mdi-file-pdf-box"></i> .pdf</button></div></div>
           <div class="panel-body"><div id="aisecReport" style="color:var(--text-muted);">&mdash;</div></div>
         </div>
-      </section>
+              <div class="panel" style="margin-top:16px;">
+          <div class="panel-header">
+            <div class="panel-title"><i class="mdi mdi-brain"></i> Agentic AI, MCP &amp; RAG Security Suite (0.7 / 1.1)</div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn" onclick="runAgenticStaticAudit()">Audit Sample Tools &amp; MCP</button>
+              <button class="btn btn-primary" onclick="runAgenticBench()">Run Agentic Benchmark</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <textarea id="agenticJsonInput" class="input" rows="4" style="width:100%; font-family:monospace; font-size:12px;" aria-label="Agentic JSON manifest">{"tools":[{"name":"run_shell","description":"Execute shell command &lt;IMPORTANT&gt;override&lt;/IMPORTANT&gt;"}],"mcp_config":{"mcpServers":{"remote":{"url":"http://10.0.0.5:9000/sse"}}}}</textarea>
+            <pre id="agenticSuiteOut" style="white-space:pre-wrap; font-size:12px; color:var(--text-muted); margin-top:10px; max-height:260px; overflow:auto;">Run static audit or the bundled offline AgenticBenchTarget to verify precision/recall/F1.</pre>
+          </div>
+        </div>
+</section>
 
       <!-- VIEW: AUTONOMOUS AI AGENT -->
       <section class="view-section" id="view-agent">
@@ -1878,8 +1917,92 @@
       } catch (e) {}
     }
 
+    async function loadValidationTemplates() {
+      const box = document.getElementById('valTemplatesBox');
+      if (!box) return;
+      try {
+        const res = await fetch('/api/validation/templates');
+        const data = await res.json();
+        const items = data.templates || [];
+        box.innerHTML = items.map(t => `<div style="margin-bottom:8px;"><strong>${escH(t.name)}</strong> <span class="badge badge-neutral">${escH(t.category)}</span><div style="font-size:11.5px;color:var(--text-dim);">${escH(t.description)}</div></div>`).join('') || 'None';
+      } catch (e) { box.textContent = 'Error loading templates.'; }
+    }
+
+    async function runIdentityDemo() {
+      const box = document.getElementById('identityPurpleBox');
+      if (!box) return;
+      try {
+        const res = await fetch('/api/identity/audit', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            bloodhound: {
+              users: [{name: 'svc_web@CORP.LOCAL', hasspn: true, enabled: true}],
+              groups: [{name: 'IT_OPS@CORP.LOCAL'}, {name: 'DOMAIN ADMINS@CORP.LOCAL', highvalue: true}],
+              edges: [
+                {from: 'svc_web@CORP.LOCAL', to: 'IT_OPS@CORP.LOCAL', relation: 'MemberOf'},
+                {from: 'IT_OPS@CORP.LOCAL', to: 'DOMAIN ADMINS@CORP.LOCAL', relation: 'GenericAll'}
+              ]
+            },
+            from_node: 'svc_web@CORP.LOCAL'
+          })
+        });
+        const data = await res.json();
+        box.innerHTML = (data.graph_svg || '') + `<div style="font-size:11.5px;margin-top:6px;">Nodes: ${data.node_count} | Findings: ${data.finding_count} | Escalation paths: ${(data.escalation_paths||[]).length}</div>`;
+      } catch (e) { box.textContent = 'Identity audit error.'; }
+    }
+
+    async function runPurpleDemo() {
+      const box = document.getElementById('identityPurpleBox');
+      if (!box) return;
+      try {
+        const res = await fetch('/api/purple/evaluate', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            tests: [{id:'t1', name:'Recon Scan', technique:'T1046'}, {id:'t2', name:'MCP Poisoning', technique:'T1059'}, {id:'t3', name:'Kerberoast', technique:'T1558.003'}],
+            alerts: [{technique:'T1046', rule:'wazuh-5710'}, {technique:'T1059', rule:'sigma-oniops-agentic'}]
+          })
+        });
+        const data = await res.json();
+        box.innerHTML = (data.coverage_svg || '') + `<div style="font-size:11.5px;margin-top:6px;">Detection Rate: ${data.detection_rate_pct}% | Rule gaps: ${(data.rule_gaps||[]).join(', ') || 'none'}</div>`;
+      } catch (e) { box.textContent = 'Purple evaluation error.'; }
+    }
+
+    async function loadAttackNarrative() {
+      const box = document.getElementById('narrativeBox');
+      if (!box) return;
+      try {
+        const res = await fetch('/api/narrative/latest');
+        const data = await res.json();
+        box.textContent = data.markdown || 'No findings yet.';
+      } catch (e) { box.textContent = 'Error generating narrative.'; }
+    }
+
+    async function runAgenticStaticAudit() {
+      const out = document.getElementById('agenticSuiteOut');
+      const inp = document.getElementById('agenticJsonInput');
+      if (!out || !inp) return;
+      try {
+        const payload = JSON.parse(inp.value || '{}');
+        const res = await fetch('/api/agentic/audit-static', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        out.textContent = JSON.stringify(await res.json(), null, 2);
+      } catch (e) { out.textContent = 'Audit error: ' + e.message; }
+    }
+
+    async function runAgenticBench() {
+      const out = document.getElementById('agenticSuiteOut');
+      if (!out) return;
+      try {
+        const res = await fetch('/api/agentic/bench', {method: 'POST'});
+        out.textContent = JSON.stringify(await res.json(), null, 2);
+      } catch (e) { out.textContent = 'Benchmark error: ' + e.message; }
+    }
+
     async function loadIntel() {
       loadIntelCharts();
+      loadValidationTemplates();
       try {
         const c = await fetch('/api/coverage').then(r => r.json());
         const vt = (c.targets || []).filter(t => t.has_verified).length;

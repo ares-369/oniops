@@ -1315,6 +1315,89 @@ def api_coverage():
     return jsonify(coverage_data(DB_PATH, request.args.get("target", "")))
 
 
+@app.route("/api/validation/templates")
+def api_validation_templates():
+    """List registered deterministic non-destructive validation templates."""
+    from oniops.validation import default_engine
+    return jsonify({"templates": default_engine().list_templates()})
+
+
+@app.route("/api/agentic/audit-static", methods=["POST"])
+def api_agentic_audit_static():
+    """Run offline static audits on submitted tool manifests, MCP configs, or RAG chunks."""
+    from oniops.agentic_sec import map_agent_tools
+    from oniops.mcp_sec import audit_mcp_server_config, audit_mcp_tools
+    from oniops.rag_sec import audit_rag_corpus
+
+    body = request.get_json(silent=True) or {}
+    out: dict = {}
+    if isinstance(body.get("tools"), list):
+        out["agent_tool_surface"] = map_agent_tools(body["tools"])
+        out["mcp_tool_audit"] = audit_mcp_tools(body["tools"])
+    if isinstance(body.get("mcp_config"), dict):
+        out["mcp_config_audit"] = audit_mcp_server_config(body["mcp_config"])
+    if isinstance(body.get("chunks"), list):
+        out["rag_corpus_audit"] = audit_rag_corpus(body["chunks"])
+    return jsonify(out)
+
+
+@app.route("/api/agentic/bench", methods=["POST"])
+def api_agentic_bench():
+    """Run the bundled offline AgenticBenchTarget and return precision/recall/F1."""
+    from oniops.adaptive_ai import score_agentic_benchmark
+    return jsonify(score_agentic_benchmark())
+
+
+@app.route("/api/identity/audit", methods=["POST"])
+def api_identity_audit():
+    """Run unified AD/BloodHound, K8s RBAC, and multi-cloud IAM graph analysis + SVG."""
+    from oniops.charts import render_identity_graph_svg
+    from oniops.identity_graph import IdentityGraph
+
+    body = request.get_json(silent=True) or {}
+    g = IdentityGraph()
+    if isinstance(body.get("bloodhound"), dict):
+        g.ingest_bloodhound(body["bloodhound"])
+    if isinstance(body.get("k8s_rbac"), list):
+        g.ingest_k8s_rbac(body["k8s_rbac"])
+    if isinstance(body.get("cloud_iam"), dict):
+        g.ingest_cloud_iam(body["cloud_iam"], provider=str(body.get("provider") or "aws"))
+
+    out = g.summary()
+    from_node = str(body.get("from_node") or "").strip()
+    paths = g.find_escalation_paths(from_node) if from_node else []
+    out["escalation_paths"] = paths
+    hl = [paths[0]["start"], *[h["to"] for h in paths[0]["hops"]]] if paths else None
+    out["graph_svg"] = render_identity_graph_svg(
+        [{"id": n.id, "high_value": n.high_value} for n in g.nodes.values()],
+        [{"from": e.src, "to": e.dst, "relation": e.relation} for e in g.edges],
+        highlight_path=hl,
+    )
+    return jsonify(out)
+
+
+@app.route("/api/purple/evaluate", methods=["POST"])
+def api_purple_evaluate():
+    """Correlate executed authorized tests with SIEM/Wazuh alerts + SVG gauge + Navigator layer."""
+    from oniops.charts import render_purple_coverage_svg
+    from oniops.purple_team import evaluate_purple_coverage, export_navigator_layer
+
+    body = request.get_json(silent=True) or {}
+    cov = evaluate_purple_coverage(body.get("tests") or [], body.get("alerts") or [])
+    cov["coverage_svg"] = render_purple_coverage_svg(cov["detected"], cov["missed"])
+    cov["navigator_layer"] = export_navigator_layer(cov)
+    return jsonify(cov)
+
+
+@app.route("/api/narrative/latest")
+def api_narrative_latest():
+    """Generate chronological Markdown + JSON attack narrative from stored findings."""
+    from oniops.narrative import build_attack_narrative
+
+    findings = ledger.list_findings(limit=200)
+    return jsonify(build_attack_narrative("OniOps Assessment", findings))
+
+
 @app.route("/api/charts/overview")
 def api_charts_overview():
     """Inline SVG charts for the Assessment Intelligence view (severity donut & verification gauge)."""

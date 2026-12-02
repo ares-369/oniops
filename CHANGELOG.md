@@ -7,6 +7,15 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [1.2.0-beta] — 2026-12-02
+
+### Added
+
+- **Web UI parity for 0.7–1.1 features** — added `GET /api/validation/templates`, `POST /api/agentic/audit-static`, `POST /api/agentic/bench`, `POST /api/identity/audit`, `POST /api/purple/evaluate`, and `GET /api/narrative/latest`, plus interactive panels in Assessment Intelligence, AI / LLM Red Team & GRC, and Reports (with live inline SVG Identity Graph and Purple-Team Coverage rendering).
+- **Mobile-first responsive layout & Playwright verification** — converted Intelligence grids to `repeat(auto-fit, minmax(280px, 1fr))`, verified with Playwright at `1440x900`, `412x915`, and `360x800` (`0` errors, `0px` horizontal overflow).
+- **Refreshed README screenshots** — recaptured `oniops_dashboard.png`, `oniops_graph.png`, `oniops_reports.png` and added `oniops_intelligence.png` and `oniops_aisec.png`.
+
+
 ## [1.1.1-beta] — 2026-12-02
 
 ### Added
