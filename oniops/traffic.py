@@ -122,19 +122,17 @@ class TrafficStore:
 
     def list_captures(self, *, assessment: str = "", target_ip: str = "",
                       finding_id: int | None = None, limit: int = 100) -> list[dict]:
-        clauses, params = [], []
-        if assessment:
-            clauses.append("assessment=?"); params.append(assessment)
-        if target_ip:
-            clauses.append("target_ip=?"); params.append(target_ip)
-        if finding_id is not None:
-            clauses.append("finding_id=?"); params.append(int(finding_id))
-        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(max(1, min(limit, 1000)))
+        lim = max(1, min(limit, 1000))
+        fid = int(finding_id) if finding_id is not None else None
         with self._conn() as con:
             rows = con.execute(
-                f"SELECT * FROM traffic_captures{where} ORDER BY id DESC LIMIT ?",
-                params).fetchall()
+                "SELECT * FROM traffic_captures WHERE "
+                "(? = '' OR assessment = ?) AND "
+                "(? = '' OR target_ip = ?) AND "
+                "(? IS NULL OR finding_id = ?) "
+                "ORDER BY id DESC LIMIT ?",
+                (assessment or "", assessment or "", target_ip or "", target_ip or "",
+                 fid, fid, lim)).fetchall()
         return [dict(r) for r in rows]
 
     def replay(self, capture_id: int, runner, scope, *, auth_header: str = "") -> dict:

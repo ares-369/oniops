@@ -112,17 +112,13 @@ class ApprovalLedger:
 
     def list_decisions(self, *, assessment: str = "", target: str = "",
                        limit: int = 100) -> list[dict]:
-        clauses, params = [], []
-        if assessment:
-            clauses.append("assessment=?"); params.append(assessment)
-        if target:
-            clauses.append("target=?"); params.append(target)
-        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(max(1, min(limit, 1000)))
+        lim = max(1, min(limit, 1000))
         with self._conn() as con:
             rows = con.execute(
-                f"SELECT * FROM approval_decisions{where} ORDER BY id DESC LIMIT ?",
-                params).fetchall()
+                "SELECT * FROM approval_decisions WHERE "
+                "(? = '' OR assessment = ?) AND (? = '' OR target = ?) "
+                "ORDER BY id DESC LIMIT ?",
+                (assessment or "", assessment or "", target or "", target or "", lim)).fetchall()
         return [dict(r) for r in rows]
 
     def get_decision(self, decision_id: int) -> dict | None:
