@@ -2055,7 +2055,7 @@
         from_node: 'svc_web@CORP.LOCAL',
         footholds: [{host: '10.0.0.150', principal: 'svc_web@CORP.LOCAL', finding_id: '1', verified: true}]
       },
-      jwt: 'eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyMSIsInJvbGUiOiJhZG1pbiJ9.',
+      jwt: [{alg: "none", typ: "JWT"}, {sub: "user1", role: "admin"}].map(o => btoa(JSON.stringify(o)).replace(/=+$/, "")).join(".") + ".",
       oidc: {issuer: 'https://idp.lab', authorization_endpoint: 'https://idp.lab/auth', response_types_supported: ['code', 'token'], code_challenge_methods_supported: ['plain']},
       saml: '<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"><saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"><saml:Subject>user1</saml:Subject></saml:Assertion></samlp:Response>',
       graphql: {data: {__schema: {mutationType: {name: 'Mutation'}, types: [{name: 'Mutation', fields: [{name: 'deleteUser', args: [{name: 'id'}]}]}]}}},
