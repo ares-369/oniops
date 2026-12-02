@@ -495,6 +495,20 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
     tool_list = "\n".join(f"- {n}: {t['desc']}" for n, t in TOOLS.items())
     known_ctx = load_target_context(db_path, target) if target else ""
 
+    expl = None
+    goal_node = 0
+    _assessment = ""
+    if db_path:
+        try:
+            from .exploration import ExplorationStore
+            from .jobs import current_job_id
+            expl = ExplorationStore(db_path)
+            _assessment = current_job_id() or (objective[:60] if objective else "")
+            goal_node = expl.add_node("goal", objective or "assessment",
+                                      assessment=_assessment, target_ip=target or "")
+        except Exception:
+            expl = None
+
     system = (
         "You are OniOps, an autonomous red-team operator running a scope-locked assessment. "
         f"Authorized scope: {', '.join(scope.cidrs)}. Work ONE step at a time.\n"
@@ -563,6 +577,15 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
             if verified:
                 emit("AGENT_PROVEN", "ok",
                      f"Goal proven at step {step} ({len(verified)} verified finding(s))")
+                if expl is not None and goal_node:
+                    try:
+                        for vf in verified:
+                            fn = expl.add_node("finding", str(vf.get("title") or "finding"),
+                                               assessment=_assessment, target_ip=target or "",
+                                               finding_id=vf.get("id"))
+                            expl.add_edge(goal_node, fn, "proves")
+                    except Exception:
+                        pass
                 return {"objective": objective, "target": target, "steps": transcript,
                         "final": summary or "Objective proven by verified finding(s).",
                         "completed": True, "goal_status": "proven",

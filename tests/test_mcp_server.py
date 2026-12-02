@@ -83,5 +83,21 @@ class TestServerBuild:
         names = {t.name for t in asyncio.run(srv.list_tools())}
         assert names == {
             "oniops_list_findings", "oniops_get_finding", "oniops_attack_paths",
-            "oniops_coverage", "oniops_list_jobs",
+            "oniops_coverage", "oniops_list_jobs", "oniops_exploration_graph",
+            "oniops_search_traces",
         }
+
+
+class TestExplorationTools:
+    def test_graph_and_trace_search(self, db):
+        from oniops.exploration import ExplorationStore
+        st = ExplorationStore(db)
+        g = st.add_node("goal", "assess", assessment="A1", target_ip="10.0.0.5")
+        f = st.add_node("finding", "open admin", assessment="A1", target_ip="10.0.0.5")
+        st.add_edge(g, f, "proves")
+        st.record_trace(job_id="j1", worker="recon", step=1, tool="nmap",
+                        args={}, observation="nginx on 80")
+        graph = M.exploration_graph_data(db, "A1")
+        assert len(graph["nodes"]) == 2 and len(graph["edges"]) == 1
+        hits = M.search_traces_data(db, "nginx")
+        assert len(hits) == 1 and hits[0]["worker"] == "recon"

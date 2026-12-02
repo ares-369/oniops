@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .exploration import ExplorationStore
 from .findings import FindingsLedger
 from .graph import build_graph
 from .jobs import JobManager
@@ -84,6 +85,20 @@ def list_jobs_data(db_path: str | Path, limit: int = 20) -> list[dict]:
     return JobManager(db_path).list(limit=max(1, min(limit, 200)))
 
 
+def exploration_graph_data(db_path: str | Path, assessment: str = "") -> dict:
+    """The exploration graph (what was investigated), optionally scoped to one
+    assessment. Nodes/edges are unverified investigation knowledge, distinct
+    from the proven findings ledger."""
+    return ExplorationStore(db_path).get_graph(assessment or "")
+
+
+def search_traces_data(db_path: str | Path, query: str,
+                       exclude_job: str = "", limit: int = 20) -> list[dict]:
+    """Keyword search across worker step traces (unverified observations)."""
+    return ExplorationStore(db_path).search_traces(
+        query, exclude_job=exclude_job or "", limit=limit)
+
+
 # --- MCP server --------------------------------------------------------------
 
 def build_server(db_path: str | Path, cidrs: list[str]):
@@ -130,6 +145,18 @@ def build_server(db_path: str | Path, cidrs: list[str]):
     def oniops_list_jobs(limit: int = 20) -> list[dict]:
         """List recent background assessment jobs and their status."""
         return list_jobs_data(db, limit)
+
+    @server.tool()
+    def oniops_exploration_graph(assessment: str = "") -> dict:
+        """Return the exploration graph (investigation nodes/edges), optionally
+        scoped to one assessment. Unverified investigation knowledge."""
+        return exploration_graph_data(db, assessment)
+
+    @server.tool()
+    def oniops_search_traces(query: str, exclude_job: str = "", limit: int = 20) -> list[dict]:
+        """Search worker step traces by keyword to reuse prior observations
+        (unverified). Optionally exclude one job id."""
+        return search_traces_data(db, query, exclude_job, limit)
 
     return server
 

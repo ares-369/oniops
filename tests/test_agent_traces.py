@@ -70,3 +70,28 @@ def test_agent_records_and_reuses_traces(tmp_path):
     # The web worker's own step was persisted as a trace.
     all_traces = ExplorationStore(db).list_traces()
     assert any(t["worker"] == "web" and t["tool"] == "search_traces" for t in all_traces)
+
+
+
+def test_prove_goal_populates_exploration_graph(tmp_path):
+    from oniops.findings import FindingsLedger
+    db = str(tmp_path / "data.sqlite")
+    # A verified finding already exists for the target.
+    FindingsLedger(db).upsert(
+        target_ip="10.0.0.5", port=80, title="Open admin panel",
+        category="service_exposure", severity="HIGH", status="VERIFIED",
+        evidence="HTTP/1.1 200 OK", repro_cmd=[])
+
+    llm = _LLM([
+        '{"thought": "it is proven", "prove_goal": "admin panel is open"}',
+    ])
+    out = run_agent("assess the web app", "10.0.0.5", llm=llm, scope=_Scope(),
+                    runner=_Runner(), db_path=db, worker="web", max_steps=4)
+    assert out["goal_status"] == "proven"
+
+    graph = ExplorationStore(db).get_graph("assess the web app")
+    kinds = sorted(n["kind"] for n in graph["nodes"])
+    assert kinds == ["finding", "goal"]
+    assert len(graph["edges"]) == 1 and graph["edges"][0]["rel"] == "proves"
+    finding_node = next(n for n in graph["nodes"] if n["kind"] == "finding")
+    assert finding_node["finding_id"] is not None  # anchored to the ledger
