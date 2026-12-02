@@ -7,6 +7,15 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [0.8.0-beta] — 2026-12-02
+
+### Added
+
+- **HAR / session import & MFA helper (C1)** — `oniops/har_import.py` ingests standard HAR 1.2 archives into the scope-gated `TrafficStore` (with secret redaction and SHA-256 hashing), audits Playwright `storage_state.json` exports for cookie flags (`HttpOnly`, `Secure`, `SameSite`) and `localStorage` tokens, and provides a pure-stdlib RFC 6238 TOTP generator for authorized MFA test accounts.
+- **Web, API & auth protocol auditors (C2–C5)** — `oniops/webapp_checks.py` adds passive/traffic analyzers for business-logic flaws (negative value acceptance, missing idempotency keys), CSRF/SSRF/TE-CL header conflicts/unsafe deserialization markers, JWT/OAuth/OIDC/SAML configuration hygiene, and GraphQL schema / gRPC service security posture.
+- **Deterministic validation engine (C7)** — `oniops/validation/` (`ValidationEngine`, `ValidationTemplate`, `ValidationContext`, `ValidationResult`) enforces scope gating, preconditions, non-destructive safety constraints, guaranteed `finally` cleanup, and independent deterministic verification with SHA-256 evidence digests, exposed via `oniops validate`.
+
+
 ## [0.7.0-beta] — 2026-12-02
 
 ### Added

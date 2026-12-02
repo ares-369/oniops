@@ -286,6 +286,12 @@ def cli_main(argv: list[str] | None = None) -> int:
     ag.add_argument("--include-vision", action="store_true", help="Include B6 live PNG vision canary probe")
     ag.add_argument("--output", default="", help="Write JSON results to this path")
 
+    vl = sub.add_parser("validate", help="List or run deterministic non-destructive validation templates")
+    vl.add_argument("--list", action="store_true", help="List registered validation templates")
+    vl.add_argument("--template", default="", help="Validation template ID to run")
+    vl.add_argument("--target", default="", help="Target URL to validate")
+    vl.add_argument("--dry-run", action="store_true", help="Check scope and preconditions without sending traffic")
+
     ns = parser.parse_args(args_list)
 
     try:
@@ -749,6 +755,16 @@ def _dispatch(ns, parser) -> int:
         else:
             print(serialized)
         return 0
+
+    if ns.cmd == "validate":
+        from .validation import ValidationContext, default_engine
+        eng = default_engine()
+        if ns.list or not ns.template:
+            print(json.dumps(eng.list_templates(), indent=2))
+            return 0
+        res = eng.run(ns.template, ValidationContext(target_url=ns.target, dry_run=ns.dry_run))
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0 if res.verified or ns.dry_run else 1
 
     parser.print_help()
     return 1
