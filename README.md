@@ -229,30 +229,51 @@ still edit `config.yaml` (scope and attack host), see
   (Kerberoastable accounts, `cluster-admin` bindings, wildcard policies) and finds the shortest
   escalation path from a principal to high-value targets. The Intelligence view draws the graph from
   JSON you paste in.
-- **Purple-team coverage** (new in 0.7.0) — `oniops purple-report` matches the tests you ran with the
-  SIEM/Wazuh alerts you exported, by ATT&CK technique, and writes an ATT&CK Navigator layer showing
-  what was detected and what was missed. Also in the Intelligence view.
+- **Purple team against your SIEM** (new in 0.8.0) — checks whether your SIEM noticed what
+  OniOps did. `oniops purple-report` takes the assessments OniOps ran (or a tests file), pulls the
+  alerts raised in the same window straight from the SIEM, and marks each test detected or missed:
+  same ATT&CK technique (a sub-technique and its parent count as one), alert inside the test's time
+  window, and same host when both sides name one. It reports which rules fired, how long the first
+  alert took, and writes an ATT&CK Navigator layer. Connectors: **Wazuh** indexer, **Elasticsearch /
+  Elastic Security**, **OpenSearch**, **Splunk** (REST export), **Microsoft Sentinel** (Log
+  Analytics API), or a JSON/NDJSON/CSV export from any other SIEM; `field_map` adapts other
+  schemas. Connectors only read, and credentials stay in `.env`. Set it up under
+  `integrations.siem` in `config.yaml`, then `oniops siem-check`. Also in the Intelligence view
+  (*Purple Team: Did the SIEM See It?*).
 - **Report-readiness gate** (new in 0.7.0) — `oniops triage-gate` (and the Reports view) checks each
   stored finding with seven yes/no questions before you report it: target inside your configured
   scope, reproducible, independently verified, real impact, not a duplicate, no raw secrets in the
   evidence, and a specific Bugcrowd VRT (`P1–P5`) / CWE mapping. The Reports view can also generate a
   chronological attack narrative from the ledger, and the Intelligence view ranks a list of
   endpoints you paste in (MCP, OAuth, GraphQL, admin, URL parameters) by testing priority.
+- **Remediation deadlines and drift** (new in 0.8.0) — `oniops sla` lists open findings past their
+  deadline (CRITICAL 7, HIGH 14, MEDIUM 30, LOW 90 days; change with `--days HIGH=7`;
+  `--fail-on-overdue` for CI), also shown in the Reports view. `oniops snapshot` saves the known
+  surface (ports, captured routes, open findings) and `oniops drift` shows what changed since.
+- **Passive web and auth checks** (new in 0.8.0) — `oniops web-audit` checks a JWT (`alg=none`,
+  `kid` traversal, `jku`/`x5u`, missing `exp`/`aud`), an OAuth/OIDC discovery document (implicit
+  flow, missing PKCE `S256`, loose redirects), a SAML response (missing or SHA-1 signatures), a
+  GraphQL schema, a gRPC config, a HAR file or OniOps' captured HTTP evidence (CSRF, SSRF-style
+  parameters, TE/CL conflicts, deserialization markers, negative amounts, missing idempotency keys).
+  It sends no traffic. Also in the Intelligence analysis panel.
 - **Engagement helpers** (new in 0.7.0) — `oniops engage-init` creates an engagement folder
   (`scope.yaml` record, `threat-model.json`, `checkpoint.json`, `evidence/`, `reports/`). The scope
   OniOps enforces is still `scope.allowed_cidrs` in `config.yaml`; `scope.yaml` is only a record.
+  `oniops engage-status <folder>` (new in 0.8.0) checks each phase gate (scope agreed, assets found,
+  checks run, findings hashed and tagged, report written) against what OniOps recorded.
   `oniops export-skills` writes `SKILL.md` files that teach Claude Code, Codex CLI or Antigravity how
   to drive OniOps.
+- **Steer a running plan** (new in 0.8.0) — while the planner runs, the Agent view lists its queued
+  intents: send a note (it becomes the next intent), run an intent next, or skip one. The plan
+  summary also shows how many of each model's conclusions held up under the counter-check.
+- **Attack chains** (new in 0.8.0) — `oniops identity-audit --footholds footholds.json` (or
+  `footholds` in the Intelligence panel) links hosts you got into, and the account you had there,
+  to escalation paths in the identity graph; chains from a verified finding are marked
+  `VERIFIED_CHAIN`. Playbook steps that run `hydra` must now declare
+  `max_attempts_per_account` and `lockout_threshold` and are refused if they would come within two
+  attempts of locking an account.
 - **Charts** (new in 0.7.0) — the Intelligence view shows severity and proven-vs-unproven charts
   drawn as inline SVG, with no chart library or network requests.
-- **Library-only modules** (new in 0.7.0, not yet in the CLI or web UI) — passive checks for JWTs,
-  OAuth/OIDC discovery documents, SAML, GraphQL schemas and captured traffic
-  (`oniops/webapp_checks.py`); operator steering (`oniops/steering.py`); surface-drift and
-  remediation-deadline tracking (`oniops/continuous.py`); credential/foothold chaining
-  (`oniops/attack_chains.py`); and model-accuracy scorecards and phase gates
-  (`oniops/engagement_engine.py`). They are tested and importable from Python, but nothing in
-  OniOps calls them yet.
-
   ![OniOps Engagement Governance, Continuous Drift and Purple-Team Coverage Loop](docs/diagrams/oniops-purple-governance.png)
 - **Safety and audit controls** — explicit CIDR/host scope allow-list with
   multi-record DNS rebinding and embedded command IP verification,
@@ -665,8 +686,18 @@ python -m oniops har-import ./session.har --storage-state ./storage_state.json
 
 # Identity graph, purple-team coverage and the report-readiness gate
 python -m oniops identity-audit --bloodhound ./bh.json --k8s-rbac ./rbac.yaml --from-node svc_web@CORP.LOCAL
-python -m oniops purple-report --tests ./tests.json --alerts ./alerts.json --navigator ./layer.json
 python -m oniops triage-gate
+
+# Purple team: did the SIEM see the assessments OniOps ran in the last 24 hours?
+python -m oniops siem-check
+python -m oniops purple-report --since 24h --navigator ./layer.json
+python -m oniops purple-report --tests ./tests.json --alerts ./splunk-export.csv   # offline
+
+# Passive checks (no traffic), remediation deadlines, surface drift, engagement gates
+python -m oniops web-audit --jwt env:TOKEN --oidc ./openid-configuration.json --har ./session.har
+python -m oniops sla --fail-on-overdue
+python -m oniops snapshot --output ./surface-monday.json && python -m oniops drift ./surface-monday.json
+python -m oniops engage-status ./eng-1
 
 # Zero-token deterministic SSH PoC retest (single finding or batch)
 python -m oniops retest --all --target 192.168.1.50
@@ -746,7 +777,10 @@ tools below already does what you need, it is probably the better choice today.
   unit and integration tests. `oniops mcp-audit` and `oniops validate` were also checked against a
   local MCP SDK server and a local test endpoint. `oniops agentic-bench` scores OniOps against its
   own bundled toy target, so its result says the checks work, not how well they do on real systems.
-- **Some 0.7.0 modules are library-only.** See *Library-only modules* above.
+- **Purple-team timing from history is approximate.** OniOps stores when an assessment finished,
+  so its start is taken as 20 minutes earlier; pass a tests file with exact `start`/`end` (or use
+  `assess --record`) for precise timing. Which ATT&CK technique a tool maps to is OniOps' own
+  table (e.g. nmap = T1046) and may differ from how your SIEM tags the same activity.
 
 ## Acknowledgements
 

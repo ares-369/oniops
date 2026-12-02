@@ -7,6 +7,42 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [0.8.0-beta] — 2026-12-02
+
+PyPI version `0.8.0b1` (`0.8.0b0` belonged to a withdrawn pre-release and cannot be reused).
+
+### Added
+
+- **SIEM connectors for purple-team checks** — `oniops/siem.py`: Wazuh indexer, Elasticsearch /
+  Elastic Security, OpenSearch, Splunk (REST export), Microsoft Sentinel (Log Analytics API) and
+  JSON/NDJSON/CSV files, with `field_map` for other schemas. Read-only; credentials from `.env`.
+  Wazuh queries name only the daily indices in the window, to stay light on small indexers.
+- **`oniops purple-report` pulls alerts itself** — `--since/--until` window, tests from OniOps'
+  assessment history by default (tool → ATT&CK technique), `--alerts` for offline exports,
+  `--window`, `--no-host-match`, `--output`. Matching now uses technique (sub-technique = parent),
+  time window and host; reports rules fired and time to first alert. `oniops siem-check` tests the
+  connection. Web: `GET /api/purple/siem`, `POST /api/purple/siem/test`, `POST /api/purple/run` and
+  an Intelligence panel with a Navigator-layer download.
+- **Wired up the 0.7.0 library-only modules** — `oniops web-audit` + `POST /api/webaudit` + UI
+  (JWT, OIDC, SAML, GraphQL, gRPC, HAR, captured evidence); `oniops sla` + `GET /api/sla` + Reports
+  line; `oniops snapshot` / `oniops drift`; `oniops engage-status` (phase gates against recorded
+  data); `identity-audit --footholds` and `footholds` in `/api/identity/audit` (attack chains);
+  live planner steering (`GET /api/plan/<job>/steering`, `POST /api/plan/<job>/steer`, Agent view);
+  per-model counter-check tally in plan results.
+- **Account-lockout guard** — playbook steps running `hydra` must declare
+  `max_attempts_per_account` and `lockout_threshold` and are refused when unsafe.
+
+### Changed
+
+- `LoopDetector` and `RunBudget` were removed from `engagement_engine.py`: the agent already
+  refuses repeated identical calls and has a step limit, so they were unused duplicates.
+
+### Fixed
+
+- Remediation deadlines ignored ledger findings (it read `created`; the ledger uses `first_seen`).
+- Alert files whose documents had a top-level `data` key (all Wazuh alerts) were misread.
+- Elastic alert fields stored as flattened dotted keys (`kibana.alert.rule.threat`) were not found.
+
 ## [0.7.0-beta] — 2026-12-02
 
 One release for everything since 0.6.0. It replaces the 0.7.0 to 1.2.2 pre-releases that were

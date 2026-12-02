@@ -114,8 +114,9 @@ description: Correlate OniOps authorized tests with SIEM/Wazuh alerts and export
 # OniOps Purple-Team Workflow
 
 1. Ship OniOps detection rules from `detections/` (Sigma, Suricata, IOCs) to your SIEM.
-2. Run authorized assessment modules and export executed test list + observed SIEM alerts.
-3. Score coverage & export ATT&CK Navigator layer: `oniops purple-report --tests ./tests.json --alerts ./alerts.json --navigator ./layer.json`.
+2. Point OniOps at the SIEM (`integrations.siem` in config.yaml) and check it: `oniops siem-check`.
+3. Run authorized assessments, then score what the SIEM saw and export an ATT&CK Navigator layer:
+   `oniops purple-report --since 24h --navigator ./layer.json` (or `--tests`/`--alerts` files offline).
 """,
 }
 
