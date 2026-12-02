@@ -3,7 +3,7 @@
 [![CI](https://github.com/ares-369/oniops/actions/workflows/ci.yml/badge.svg)](https://github.com/ares-369/oniops/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.10–3.12](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](pyproject.toml)
-[![PyPI](https://img.shields.io/pypi/v/oniops?label=PyPI)](https://pypi.org/project/oniops/)
+[![PyPI](https://img.shields.io/pypi/v/oniops)](https://pypi.org/project/oniops/)
 [![Release](https://img.shields.io/github/v/release/ares-369/oniops?include_prereleases&sort=semver&label=release)](https://github.com/ares-369/oniops/releases)
 
 **An open-source, scope-locked red-team and AI security framework — orchestrates your security tools, audits AI agents/MCP/RAG and identity/cloud graphs, checks findings against evidence, verifies blue-team detections, and lets you retest later without an LLM.**
