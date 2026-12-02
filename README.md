@@ -131,6 +131,11 @@ still edit `config.yaml` (scope and attack host), see
   step. A goal counts as proven only when the ledger holds an independently verified finding; the
   model saying it is done is not enough. Successive intents can rotate across your configured LLM
   providers, with one retry on the default provider if one fails.
+- **Reasoning layer** (new in 0.6.0) — a counter-investigator tries to *disprove* each
+  non-deterministic conclusion before it is trusted (it can only lower confidence, never raise it);
+  the planner records a hypothesis lifecycle, schedules intents by expected information gain, flags
+  contradictions where the evidence disagrees with itself, and reuses what earlier assessments
+  established on the same target. See [CHANGELOG](CHANGELOG.md).
 - **Exploration graph and shared worker memory** (new in 0.5.0) — next to the attack-surface graph,
   OniOps records what it investigated: goal, intent, fact, hypothesis, finding and hint nodes,
   linked to the hosts and ledger findings they concern. Every agent step is stored as a trace, and

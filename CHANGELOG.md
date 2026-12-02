@@ -7,6 +7,32 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [0.6.0-beta] — 2026-12-02
+
+### Added
+
+- **Counter-investigator** — before OniOps trusts a conclusion that was not
+  deterministically proven, a second model pass tries to *disprove* it (benign
+  explanation, missing evidence, false-positive pattern). It can only lower
+  confidence or mark a hypothesis unproven; deterministic proof stays the only
+  path to a verified finding, and proven findings are never second-guessed. It
+  runs on a `verifier` role, so it can use a different provider than produced the
+  claim. Disable with `oniops plan --no-challenge`.
+- **Hypothesis lifecycle** — the planner records a hypothesis node per intent
+  (proposed / investigating / supported / disproven / inconclusive), carrying the
+  counter-investigator's verdict, so an assessment shows not just findings but how
+  it reasoned toward or away from them.
+- **Information-gain planning** — intents carry an expected information-gain
+  score and the planner runs the highest-gain open intent first, so a valuable
+  intent queued late can still jump ahead.
+- **Contradiction detection** — an assessment flags where its own evidence
+  disagrees with itself (a disproven hypothesis that still has a verified finding,
+  or verified findings claiming opposite outcomes on one target).
+- **Cross-assessment memory** — the planner seeds its decomposition with what
+  earlier assessments verified or disproved on the same target, to reuse what
+  worked and avoid re-proving solved issues.
+
+
 ## [0.5.1-beta] — 2026-12-02
 
 ### Fixed
