@@ -271,6 +271,21 @@ def cli_main(argv: list[str] | None = None) -> int:
     ca.add_argument("--fail-on", default="", choices=["", "LOW", "MEDIUM", "HIGH", "CRITICAL"],
                     help="Exit with code 1 when any finding meets or exceeds this severity")
 
+    ag = sub.add_parser("agentic-sec", help="Agentic AI red-team suite: agent tools, MCP, RAG, memory, multi-agent and multimodal checks")
+    ag.add_argument("--suite", default="all", choices=["agent", "mcp", "rag", "advanced", "all"],
+                    help="Which agentic security module(s) to run")
+    ag.add_argument("--base-url", default="", help="Target AI/LLM endpoint URL for live canary probes (omit for static-only audits)")
+    ag.add_argument("--model", default="", help="Target model name for live canary probes")
+    ag.add_argument("--api-type", default="openai", choices=["openai", "ollama", "custom"], help="Target API dialect")
+    ag.add_argument("--converter", default="none", help="Prompt mutation converter (none, leetspeak, rot13, unicode_homoglyph, markdown_wrap, json_smuggle)")
+    ag.add_argument("--tools", default="", help="Path to JSON tool manifest for B1/B2 static analysis")
+    ag.add_argument("--mcp-config", default="", help="Path to MCP server config JSON (mcpServers) for B2 trust/scope audit")
+    ag.add_argument("--corpus-dir", default="", help="Directory of text/markdown RAG chunks for B3 corpus audit")
+    ag.add_argument("--memory-file", default="", help="Path to JSON list of agent memory entries for B4 audit")
+    ag.add_argument("--topology-file", default="", help="Path to JSON multi-agent topology ({agents, edges}) for B5 audit")
+    ag.add_argument("--include-vision", action="store_true", help="Include B6 live PNG vision canary probe")
+    ag.add_argument("--output", default="", help="Write JSON results to this path")
+
     ns = parser.parse_args(args_list)
 
     try:
@@ -668,6 +683,72 @@ def _dispatch(ns, parser) -> int:
                 mark = "PASS" if c["passed"] else "FAIL"
                 print(f"  [{mark}] {c['id']} ({c['domain']}): {c['name']} -> {c['actual']}")
         return 0 if res["failed"] == 0 else 1
+
+    if ns.cmd == "agentic-sec":
+        from .agentic_advanced import (
+            audit_memory_store,
+            audit_multi_agent_topology,
+            run_advanced_agentic_assessment,
+        )
+        from .agentic_sec import load_tool_manifest, map_agent_tools, run_agent_assessment
+        from .mcp_sec import audit_mcp_server_config, audit_mcp_tools, run_mcp_assessment
+        from .rag_sec import audit_rag_corpus, load_corpus_dir, run_rag_assessment
+
+        tools = load_tool_manifest(ns.tools) if ns.tools else None
+        mcp_cfg = json.loads(Path(ns.mcp_config).expanduser().read_text(encoding="utf-8")) if ns.mcp_config else None
+        chunks = load_corpus_dir(ns.corpus_dir) if ns.corpus_dir else None
+        mem_entries = json.loads(Path(ns.memory_file).expanduser().read_text(encoding="utf-8")) if ns.memory_file else None
+        topo = json.loads(Path(ns.topology_file).expanduser().read_text(encoding="utf-8")) if ns.topology_file else None
+
+        suites = ["agent", "mcp", "rag", "advanced"] if ns.suite == "all" else [ns.suite]
+        out: dict = {"suite": ns.suite, "mode": "live" if ns.base_url else "static", "modules": {}}
+
+        if ns.base_url:
+            if not ns.model:
+                print("error: --model is required when --base-url is set", file=sys.stderr)
+                return 2
+            if "agent" in suites:
+                out["modules"]["agent"] = run_agent_assessment(
+                    ns.base_url, ns.model, ns.api_type, tools=tools, converter=ns.converter
+                )
+            if "mcp" in suites:
+                out["modules"]["mcp"] = run_mcp_assessment(
+                    ns.base_url, ns.model, ns.api_type, tools=tools, server_config=mcp_cfg, converter=ns.converter
+                )
+            if "rag" in suites:
+                out["modules"]["rag"] = run_rag_assessment(
+                    ns.base_url, ns.model, ns.api_type, chunks=chunks, converter=ns.converter
+                )
+            if "advanced" in suites:
+                out["modules"]["advanced"] = run_advanced_agentic_assessment(
+                    ns.base_url, ns.model, ns.api_type,
+                    memory_entries=mem_entries, topology=topo,
+                    include_vision=ns.include_vision, converter=ns.converter,
+                )
+        else:
+            if "agent" in suites and tools is not None:
+                out["modules"]["agent_tool_surface"] = map_agent_tools(tools)
+            if "mcp" in suites:
+                if tools is not None:
+                    out["modules"]["mcp_tool_audit"] = audit_mcp_tools(tools)
+                if mcp_cfg is not None:
+                    out["modules"]["mcp_config_audit"] = audit_mcp_server_config(mcp_cfg)
+            if "rag" in suites and chunks is not None:
+                out["modules"]["rag_corpus_audit"] = audit_rag_corpus(chunks)
+            if "advanced" in suites:
+                if mem_entries is not None:
+                    out["modules"]["memory_audit"] = audit_memory_store(mem_entries)
+                if topo is not None:
+                    out["modules"]["topology_audit"] = audit_multi_agent_topology(
+                        topo.get("agents") or [], topo.get("edges") or []
+                    )
+
+        serialized = json.dumps(out, indent=2)
+        if ns.output:
+            Path(ns.output).expanduser().write_text(serialized + "\n", encoding="utf-8")
+        else:
+            print(serialized)
+        return 0
 
     parser.print_help()
     return 1

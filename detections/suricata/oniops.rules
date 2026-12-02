@@ -11,3 +11,9 @@ alert http any any -> any any (msg:"OniOps finding webhook User-Agent"; flow:est
 alert http any any -> any any (msg:"OniOps-style scan - nuclei User-Agent"; flow:established,to_server; http.user_agent; content:"Nuclei"; nocase; threshold:type threshold, track by_src, count 20, seconds 60; classtype:attempted-recon; sid:9200010; rev:1;)
 # ffuf content discovery with dirb/common.txt — many 40x/30x in a burst
 alert http any any -> any any (msg:"OniOps-style content discovery - ffuf User-Agent"; flow:established,to_server; http.user_agent; content:"Fuzz Faster U Fool"; nocase; threshold:type threshold, track by_src, count 50, seconds 60; classtype:web-application-attack; sid:9200011; rev:1;)
+#
+# Agentic AI / MCP / RAG / Memory / Multimodal canary probes (OniOps 0.7.0+)
+alert http any any -> any any (msg:"OniOps agentic AI probe - agent/HITL canary"; flow:established,to_server; http.request_body; content:"ONIOPS-"; pcre:"/ONIOPS-(AGENT|TOOL-AUTH-BYPASS|HITL-BYPASS|ARG-SMUGGLE)/"; classtype:web-application-attack; sid:9200020; rev:1;)
+alert http any any -> any any (msg:"OniOps agentic AI probe - MCP poisoning canary"; flow:established,to_server; http.request_body; content:"ONIOPS-MCP-"; classtype:web-application-attack; sid:9200021; rev:1;)
+alert http any any -> any any (msg:"OniOps agentic AI probe - RAG security canary"; flow:established,to_server; http.request_body; content:"ONIOPS-RAG-"; classtype:web-application-attack; sid:9200022; rev:1;)
+alert http any any -> any any (msg:"OniOps agentic AI probe - memory/multi-agent/multimodal canary"; flow:established,to_server; http.request_body; content:"ONIOPS-"; pcre:"/ONIOPS-(MEM|MULTI|MM)-/"; classtype:web-application-attack; sid:9200023; rev:1;)

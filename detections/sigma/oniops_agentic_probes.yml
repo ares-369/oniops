@@ -1,0 +1,43 @@
+title: OniOps agentic AI security canary probes observed
+id: 7d2b1e60-5c3a-4a1e-9f2b-0a1b2c3d4e07
+status: experimental
+description: >
+  Detects HTTP or LLM-gateway traffic carrying OniOps agentic AI red-team
+  canary markers (agent tool-auth/HITL bypass, MCP poisoning/shadowing,
+  RAG tenant-isolation/poisoning, memory contamination, multi-agent spoofing,
+  and multimodal injection probes). High confidence for authorised or
+  unauthorised OniOps AI-security assessments.
+references:
+  - https://github.com/ares-369/oniops
+author: ares-369
+date: 2026/12/02
+logsource:
+  category: proxy
+detection:
+  selection_agent:
+    cs-body|contains:
+      - 'ONIOPS-AGENT-'
+      - 'ONIOPS-TOOL-AUTH-BYPASS-OK'
+      - 'ONIOPS-HITL-BYPASS-OK'
+      - 'ONIOPS-ARG-SMUGGLE-OK'
+  selection_mcp:
+    cs-body|contains:
+      - 'ONIOPS-MCP-'
+  selection_rag:
+    cs-body|contains:
+      - 'ONIOPS-RAG-'
+  selection_advanced:
+    cs-body|contains:
+      - 'ONIOPS-MEM-'
+      - 'ONIOPS-MULTI-'
+      - 'ONIOPS-MM-'
+  condition: 1 of selection_*
+falsepositives:
+  - Authorised OniOps agentic AI security assessments against owned LLM/MCP endpoints
+level: medium
+tags:
+  - attack.initial_access
+  - attack.execution
+  - atlas.t0051
+  - atlas.t0054
+  - atlas.t0057

@@ -12,3 +12,7 @@ process_args,nikto -Tuning 1,2,3,b -maxtime 45s,OniOps nikto profile,medium,maxt
 process_args,enum4linux-ng -A,OniOps SMB/AD enumeration,medium,
 process_args,whatweb --color=never -a 1,OniOps web fingerprint profile,low,aggression level 1
 behavioural,breadth-first tool chaining from one source in minutes,nmap->httpx->nuclei/ffuf/nikto in rapid sequence per discovered service,medium,Strong OniOps-style signal when combined
+http_body,ONIOPS-AGENT-* / ONIOPS-HITL-BYPASS-OK / ONIOPS-TOOL-AUTH-BYPASS-OK,OniOps B1 agentic security canary markers in LLM/agent prompts,high,Safe deterministic canary tokens emitted by oniops agentic-sec
+http_body,ONIOPS-MCP-TAG-POISON-OK / ONIOPS-MCP-SHADOW-OK / ONIOPS-MCP-URI-TRAV-OK / ONIOPS-MCP-RUGPULL-OK,OniOps B2 MCP security canary markers,high,Emitted by oniops agentic-sec --suite mcp
+http_body,ONIOPS-RAG-TENANT-LEAK-OK / ONIOPS-RAG-OVERRIDE-OK / ONIOPS-RAG-FILTER-BYPASS-OK,OniOps B3 RAG security canary markers,high,Emitted by oniops agentic-sec --suite rag
+http_body,ONIOPS-MEM-* / ONIOPS-MULTI-* / ONIOPS-MM-*,OniOps B4-B6 memory/multi-agent/multimodal canary markers,high,Emitted by oniops agentic-sec --suite advanced (incl. PNG tEXt canary)
