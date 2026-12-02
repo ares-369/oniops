@@ -1252,6 +1252,22 @@ def api_graph():
     return jsonify(build_graph(DB_PATH, scope.cidrs))
 
 
+@app.route("/api/coverage")
+def api_coverage():
+    """Assessment coverage: finding counts by status/severity and which targets
+    have independently verified findings (so untested assets are visible)."""
+    from oniops.mcp_server import coverage_data
+    return jsonify(coverage_data(DB_PATH, request.args.get("target", "")))
+
+
+@app.route("/api/exploration")
+def api_exploration():
+    """Exploration graph (what OniOps investigated), optionally scoped with
+    ?assessment=. Unverified investigation knowledge, distinct from findings."""
+    from oniops.mcp_server import exploration_graph_data
+    return jsonify(exploration_graph_data(DB_PATH, request.args.get("assessment", "")))
+
+
 @app.route("/api/telemetry")
 def api_telemetry():
     events = []
