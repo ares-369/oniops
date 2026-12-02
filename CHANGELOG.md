@@ -7,6 +7,16 @@ behaviour may still change between releases.
 
 ## [Unreleased]
 
+## [1.0.0-beta] — 2026-12-02
+
+### Added
+
+- **Attack-narrative reports (E1)** — `oniops/narrative.py` builds chronological Markdown and JSON assessment narratives tying verified findings, attack chains, and hypothesis verdicts to evidence hashes, MITRE ATT&CK / ATLAS tags, and prioritized remediations.
+- **Interactive operator steering & approval gate (E2)** — `oniops/steering.py` provides `SteeringController` for live pause/resume, intent reprioritization, operator note injection, and explicit approve/deny gates wired to `ApprovalLedger`.
+- **Change-aware continuous reassessment & SLA tracking (E3)** — `oniops/continuous.py` computes surface diffs across ports, routes, MCP tool fingerprints, and findings (`diff_surface_snapshots`) plus remediation SLA tracking (`compute_remediation_sla`).
+- **Purple-team detection verification & Navigator export (E4)** — `oniops/purple_team.py` correlates executed authorized tests against SIEM/Wazuh alerts (`evaluate_purple_coverage`) and exports color-coded ATT&CK Navigator layers (`export_navigator_layer`), exposed via `oniops purple-report`.
+
+
 ## [0.9.0-beta] — 2026-12-02
 
 ### Added

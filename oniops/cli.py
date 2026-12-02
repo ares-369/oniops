@@ -300,6 +300,11 @@ def cli_main(argv: list[str] | None = None) -> int:
     ida.add_argument("--from-node", default="", help="Optional start principal ID to compute shortest escalation paths")
     ida.add_argument("--output", default="", help="Write JSON report to this path")
 
+    pr = sub.add_parser("purple-report", help="Correlate authorized test executions with SIEM alerts and export ATT&CK Navigator coverage")
+    pr.add_argument("--tests", required=True, help="JSON file of executed authorized tests")
+    pr.add_argument("--alerts", required=True, help="JSON file of observed SIEM/Wazuh alerts")
+    pr.add_argument("--navigator", default="", help="Optional output path for ATT&CK Navigator JSON layer")
+
     ns = parser.parse_args(args_list)
 
     try:
@@ -800,6 +805,17 @@ def _dispatch(ns, parser) -> int:
             Path(ns.output).expanduser().write_text(serialized + "\n", encoding="utf-8")
         else:
             print(serialized)
+        return 0
+
+    if ns.cmd == "purple-report":
+        from .purple_team import evaluate_purple_coverage, export_navigator_layer
+        tests_data = json.loads(Path(ns.tests).expanduser().read_text(encoding="utf-8"))
+        alerts_data = json.loads(Path(ns.alerts).expanduser().read_text(encoding="utf-8"))
+        cov = evaluate_purple_coverage(tests_data, alerts_data)
+        if ns.navigator:
+            layer = export_navigator_layer(cov)
+            Path(ns.navigator).expanduser().write_text(json.dumps(layer, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(cov, indent=2))
         return 0
 
     parser.print_help()
