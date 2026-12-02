@@ -48,7 +48,7 @@ def _parse_intents(items) -> list[tuple[str, int]]:
     return out
 
 
-def _decompose(bound, objective: str, target: str, scope) -> list[tuple[str, int]]:
+def _decompose(bound, objective: str, target: str, scope, prior: str = "") -> list[tuple[str, int]]:
     msgs = [
         {"role": "system", "content": (
             "You are OniOps' planner for a scope-locked, authorized assessment. "
@@ -58,7 +58,10 @@ def _decompose(bound, objective: str, target: str, scope) -> list[tuple[str, int
             "5 (high) - how much running it would reduce uncertainty. Order them "
             "most informative first. Reply with ONLY JSON: "
             '{"intents": [{"intent": "...", "gain": 4}, ...]}.')},
-        {"role": "user", "content": f"Goal: {objective}\nPrimary target: {target or '(none)'}"},
+        {"role": "user", "content": (
+            f"Goal: {objective}\nPrimary target: {target or '(none)'}" +
+            (f"\nPrior investigation memory (reuse what worked; do NOT re-prove "
+             f"solved items or repeat disproven ones): {prior}" if prior else ""))},
     ]
     res = bound.chat(msgs, temperature=0.2, max_tokens=400)
     data = _extract_json(res.text or "") or {}
@@ -106,7 +109,24 @@ def run_plan(objective: str, target: str, *, llm, scope, runner,
     bound = llm.for_role("planner")
 
     emit("PLAN_START", "busy", f"Planning: {objective[:80]}")
-    for intent, gain in _decompose(bound, objective, target, scope)[:max_intents]:
+    prior = ""
+    try:
+        pf = FindingsLedger(db_path).list_findings(target_ip=target or "")
+        verified = [f.get("title") for f in pf
+                    if str(f.get("status", "")).upper() in ("VERIFIED", "FIXED")][:8]
+        ph = expl.prior_hypotheses(target or "", exclude_assessment=assessment)
+        disproven = [h.get("title") for h in ph if h.get("status") == "disproven"][:6]
+        parts = []
+        if verified:
+            parts.append("already verified here: " + "; ".join(verified))
+        if disproven:
+            parts.append("previously disproven (skip): " + "; ".join(disproven))
+        prior = " | ".join(parts)
+    except Exception:
+        prior = ""
+    if prior:
+        emit("PLAN_MEMORY", "busy", "Reusing prior investigation memory for this target")
+    for intent, gain in _decompose(bound, objective, target, scope, prior)[:max_intents]:
         nid = expl.add_node("intent", intent, assessment=assessment,
                             target_ip=target or "", status="open", priority=gain)
         expl.add_edge(goal_node, nid, "spawns")

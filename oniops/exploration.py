@@ -175,6 +175,21 @@ class ExplorationStore:
         intents = self.open_intents(assessment)
         return intents[0] if intents else None
 
+    def prior_hypotheses(self, target_ip: str, *, exclude_assessment: str = "",
+                         limit: int = 20) -> list[dict]:
+        """Supported/disproven hypotheses recorded for this target in OTHER
+        assessments — the raw material for cross-assessment memory."""
+        if not target_ip:
+            return []
+        with self._conn() as con:
+            rows = con.execute(
+                "SELECT * FROM exploration_nodes WHERE kind='hypothesis' "
+                "AND target_ip=? AND assessment != ? "
+                "AND status IN ('supported', 'disproven') "
+                "ORDER BY id DESC LIMIT ?",
+                (target_ip, exclude_assessment, max(1, min(limit, 100)))).fetchall()
+        return [dict(r) for r in rows]
+
     # --- worker traces -------------------------------------------------------
 
     def record_trace(self, *, job_id: str, worker: str, step: int, tool: str,
