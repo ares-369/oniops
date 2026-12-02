@@ -1252,6 +1252,35 @@ def api_graph():
     return jsonify(build_graph(DB_PATH, scope.cidrs))
 
 
+@app.route("/api/coverage")
+def api_coverage():
+    """Assessment coverage: finding counts by status/severity and which targets
+    have independently verified findings (so untested assets are visible)."""
+    from oniops.mcp_server import coverage_data
+    return jsonify(coverage_data(DB_PATH, request.args.get("target", "")))
+
+
+@app.route("/api/exploration")
+def api_exploration():
+    """Exploration graph (what OniOps investigated), optionally scoped with
+    ?assessment=. Unverified investigation knowledge, distinct from findings."""
+    from oniops.mcp_server import exploration_graph_data
+    return jsonify(exploration_graph_data(DB_PATH, request.args.get("assessment", "")))
+
+
+@app.route("/api/traffic")
+def api_traffic():
+    """Captured HTTP evidence exchanges (redacted), filterable by
+    ?assessment=, ?target= and ?finding_id=."""
+    from oniops.traffic import TrafficStore
+    fid = request.args.get("finding_id")
+    captures = TrafficStore(DB_PATH).list_captures(
+        assessment=request.args.get("assessment", ""),
+        target_ip=request.args.get("target", ""),
+        finding_id=int(fid) if (fid and fid.isdigit()) else None)
+    return jsonify({"captures": captures})
+
+
 @app.route("/api/telemetry")
 def api_telemetry():
     events = []

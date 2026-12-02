@@ -37,6 +37,44 @@ KIND_LABELS = {
 }
 
 
+def score_detection(expected: list[str], found: list[dict]) -> dict:
+    """Score an assessment against known ground-truth vulnerabilities, so a
+    benchmark run (VAmPI / Juice Shop / crAPI, etc.) yields a comparable number.
+
+    expected: category or title keys that SHOULD be found (case-insensitive).
+    found: finding dicts; only VERIFIED/FIXED findings count as detections, in
+    keeping with the verification-first contract (an unproven finding is not a
+    detection). Returns precision/recall/F1 and a 0-100 score (round(100*F1))."""
+    exp = {e.lower().strip() for e in expected if e and e.strip()}
+    verified = [f for f in found
+                if str(f.get("status", "")).upper() in ("VERIFIED", "FIXED")]
+    found_keys: set[str] = set()
+    for f in verified:
+        found_keys.add(str(f.get("category", "")).lower().strip())
+        found_keys.add(str(f.get("title", "")).lower().strip())
+    found_keys.discard("")
+
+    tp = len(exp & found_keys)
+    fn = len(exp - found_keys)
+    fp = sum(1 for f in verified
+             if not ({str(f.get("category", "")).lower().strip(),
+                      str(f.get("title", "")).lower().strip()} & exp))
+
+    precision = tp / (tp + fp) if (tp + fp) else (1.0 if not exp else 0.0)
+    recall = tp / (tp + fn) if (tp + fn) else 1.0
+    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
+    return {
+        "expected": len(exp),
+        "true_positives": tp,
+        "false_positives": fp,
+        "false_negatives": fn,
+        "precision": round(precision, 3),
+        "recall": round(recall, 3),
+        "f1": round(f1, 3),
+        "score": round(100 * f1),
+    }
+
+
 def run_selftest() -> dict:
     """Run every built-in check and return pass/fail per check and per kind."""
     cases: list[dict] = []

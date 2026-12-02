@@ -1,0 +1,65 @@
+title: OniOps-style automated scanner toolchain
+id: 7d2b1e60-5c3a-4a1e-9f2b-0a1b2c3d4e03
+status: experimental
+description: >
+  Heuristic process-creation rule for the scanner profiles OniOps drives
+  (nmap/httpx/nuclei/ffuf/nikto with its characteristic flag combinations).
+  Any single hit is medium confidence (a human may use the same flags); the
+  value is correlating several of these from one host within a short window,
+  which indicates automated, breadth-first assessment behaviour.
+references:
+  - https://github.com/ares-369/oniops
+author: ares-369
+date: 2026/12/02
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  nuclei:
+    Image|endswith: '/nuclei'
+    CommandLine|contains|all:
+      - '-tags'
+      - 'cve,misconfig,exposure'
+  ffuf:
+    Image|endswith: '/ffuf'
+    CommandLine|contains|all:
+      - 'dirb/common.txt'
+      - '-mc 200,204,301,302,307,401,403'
+  httpx:
+    Image|endswith: '/httpx'
+    CommandLine|contains|all:
+      - '-tech-detect'
+      - '-silent'
+  nikto:
+    Image|endswith: '/nikto'
+    CommandLine|contains: '-maxtime 45s'
+  nmap:
+    Image|endswith: '/nmap'
+    CommandLine|contains|all:
+      - '-sV'
+      - '--top-ports 200'
+      - '-T4'
+  condition: 1 of them
+falsepositives:
+  - Manual penetration testing using the same tools and flags
+  - Authorised OniOps assessments
+level: medium
+tags:
+  - attack.reconnaissance
+  - attack.t1595.002
+  - attack.t1046
+---
+# Sigma correlation: several scanner profiles from one host in 10 minutes
+title: OniOps breadth-first toolchain correlation
+id: 7d2b1e60-5c3a-4a1e-9f2b-0a1b2c3d4e04
+status: experimental
+correlation:
+  type: event_count
+  rules:
+    - 7d2b1e60-5c3a-4a1e-9f2b-0a1b2c3d4e03
+  group-by:
+    - host
+  timespan: 10m
+  condition:
+    gte: 3
+level: high

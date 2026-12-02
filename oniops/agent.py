@@ -179,7 +179,7 @@ def _report_finding(runner, ip, args):
     db_path = args.get("_db_path")
     if db_path:
         ledger = FindingsLedger(db_path)
-        ledger.upsert(
+        fid = ledger.upsert(
             target_ip=ip,
             port=port,
             title=title,
@@ -190,10 +190,45 @@ def _report_finding(runner, ip, args):
             repro_cmd=stored_repro,
             indicator=indicator,   # retest re-checks this on the replay output
         )
+        try:
+            from .jobs import current_job_id
+            from .traffic import TrafficStore
+            _m = re.search(r"HTTP/[\d.]+\s+(\d{3})", probe_out)
+            TrafficStore(db_path).record_exchange(
+                url=url, method="GET",
+                status=int(_m.group(1)) if _m else 0,
+                resp_headers=probe_out[:400], resp_body=probe_out,
+                target_ip=ip, finding_id=fid, assessment=current_job_id() or "")
+        except Exception:
+            pass  # evidence capture must never break finding validation
     return f"Independent validator result for '{title}' on {url}: status={status}\n{probe_out[:600]}"
 
 
+def _search_traces(runner, ip, args):
+    """Search other workers' prior step observations for a keyword, so an
+    investigation can reuse what another worker already saw. Excludes the
+    current job, and returns unverified observations (not proven findings)."""
+    db = args.get("_db_path")
+    if not db:
+        return "No data store configured; cross-worker trace search unavailable."
+    query = str(args.get("query") or "").strip()
+    if not query:
+        return "Provide a 'query' keyword to search other workers' observations."
+    from .exploration import ExplorationStore
+    from .jobs import current_job_id
+    hits = ExplorationStore(db).search_traces(
+        query, exclude_job=current_job_id() or "", limit=10)
+    if not hits:
+        return f"No other worker has recorded an observation matching '{query}'."
+    lines = [f"[{h['job_id']}/{h['worker']} step {h['step']}] {h['tool']} "
+             f"{h['args']}: {h['observation'][:200]}" for h in hits]
+    return (f"{len(hits)} prior observation(s) matching '{query}' "
+            f"(unverified, from other workers):\n" + "\n".join(lines))
+
+
 TOOLS: dict[str, dict] = {
+    "search_traces": {"needs_target": False,
+                      "desc": "Search OTHER workers' prior step observations by keyword to reuse what they already found. args: {query}", "fn": _search_traces},
     "nmap": {"needs_target": True,
              "desc": "Port & service scan. args: {target, mode: fast|full}", "fn": _nmap},
     "whatweb": {"needs_target": True,
@@ -437,15 +472,53 @@ def _host_of(raw: str) -> str:
 
 
 # ───────────────────────── the loop ─────────────────────────
+def _verified_findings(db_path, target: str, scope: Scope) -> list[dict]:
+    """Findings for the target the ledger independently marked VERIFIED/FIXED.
+    prove_goal is gated on this so a goal is 'proven' only on real evidence."""
+    if not db_path:
+        return []
+    try:
+        ledger = FindingsLedger(db_path)
+        ip = ""
+        if target:
+            try:
+                ip = scope.resolve(_host_of(target)).ip
+            except Exception:
+                ip = ""
+        rows = ledger.list_findings(target_ip=ip) if ip else ledger.list_findings()
+    except Exception:
+        return []
+    out = []
+    for f in rows:
+        if str(f.get("status", "")).upper() in ("VERIFIED", "FIXED"):
+            out.append({"id": f.get("id"), "title": f.get("title"),
+                        "severity": f.get("severity"), "status": f.get("status")})
+    return out
+
+
 def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
               emit: Callable[[str, str, str], None] | None = None,
               max_steps: int = 8, ctl=None,
               db_path: str | Path | None = None,
-              auth_header: str = "") -> dict:
+              auth_header: str = "", worker: str = "agent") -> dict:
     emit = emit or (lambda *a, **k: None)
     clean_auth = sanitize_auth_header(auth_header) if auth_header else ""
     tool_list = "\n".join(f"- {n}: {t['desc']}" for n, t in TOOLS.items())
     known_ctx = load_target_context(db_path, target) if target else ""
+
+    expl = None
+    goal_node = 0
+    _assessment = ""
+    if db_path:
+        try:
+            from .exploration import ExplorationStore
+            from .jobs import current_job_id
+            expl = ExplorationStore(db_path)
+            _assessment = current_job_id() or (objective[:60] if objective else "")
+            goal_node = expl.add_node("goal", objective or "assessment",
+                                      assessment=_assessment, target_ip=target or "")
+        except Exception:
+            expl = None
 
     system = (
         "You are OniOps, an autonomous red-team operator running a scope-locked assessment. "
@@ -458,6 +531,10 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
         '  {"thought": "brief reasoning", "action": "<tool>", "args": { ... }}\n'
         "When you have enough to report, reply instead with:\n"
         '  {"thought": "...", "final": "a concise findings + risk summary with next steps"}\n'
+        "When the objective is PROVEN by an independently verified finding, reply instead with:\n"
+        '  {"thought": "...", "prove_goal": "what was proven, referencing the verified evidence"}\n'
+        "prove_goal is accepted ONLY if at least one finding for the target is VERIFIED "
+        "(use report_finding to validate evidence first); otherwise it is rejected.\n"
         "Rules: targets must be in scope; leverage known attack-surface context so you do not "
         "waste steps re-scanning known ports; do not repeat an identical tool call."
     )
@@ -483,12 +560,14 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
         if ctl is not None and not ctl.checkpoint():
             emit("AGENT_STOP", "ok", f"Stopped by user at step {step}")
             return {"objective": objective, "target": target, "steps": transcript,
-                    "final": "Run stopped by the operator.", "completed": False, "stopped": True}
+                    "final": "Run stopped by the operator.", "completed": False,
+                    "stopped": True, "goal_status": "stopped"}
         res = bound.chat(messages, temperature=0.1, max_tokens=500)
         reply = res.text or ""
         if res.error:
             return {"objective": objective, "target": target, "steps": transcript,
-                    "final": f"Agent stopped: LLM error ({res.error}).", "completed": False}
+                    "final": f"Agent stopped: LLM error ({res.error}).", "completed": False,
+                    "goal_status": "error"}
         act = _extract_json(reply)
         if not act:
             stall += 1
@@ -501,7 +580,38 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
         if "final" in act:
             emit("AGENT_DONE", "ok", f"Agent finished at step {step}")
             return {"objective": objective, "target": target, "steps": transcript,
-                    "final": redact_secrets(act.get("final", "")), "completed": True}
+                    "final": redact_secrets(act.get("final", "")), "completed": True,
+                    "goal_status": "reported"}
+        if "prove_goal" in act:
+            summary = redact_secrets(str(act.get("prove_goal") or ""))
+            verified = _verified_findings(db_path, target, scope)
+            if verified:
+                emit("AGENT_PROVEN", "ok",
+                     f"Goal proven at step {step} ({len(verified)} verified finding(s))")
+                if expl is not None and goal_node:
+                    try:
+                        for vf in verified:
+                            fn = expl.add_node("finding", str(vf.get("title") or "finding"),
+                                               assessment=_assessment, target_ip=target or "",
+                                               finding_id=vf.get("id"))
+                            expl.add_edge(goal_node, fn, "proves")
+                    except Exception:
+                        pass
+                return {"objective": objective, "target": target, "steps": transcript,
+                        "final": summary or "Objective proven by verified finding(s).",
+                        "completed": True, "goal_status": "proven",
+                        "verified_findings": verified}
+            stall += 1
+            emit("AGENT_STEP", "warn", f"[{step}] prove_goal rejected: no verified finding")
+            messages.append({"role": "assistant", "content": reply[:600]})
+            messages.append({"role": "user", "content": (
+                "prove_goal rejected: no independently VERIFIED finding exists for the "
+                "target yet. Use report_finding to validate concrete evidence first, then "
+                "prove_goal - or return a final object acknowledging the objective is unproven.")})
+            if stall >= 3:
+                emit("AGENT_WRAP", "warn", "Agent stalled on unproven goal claims; summarizing")
+                break
+            continue
 
         tool = str(act.get("action", "")).lower().strip()
         targs = dict(act.get("args") or {})
@@ -550,6 +660,15 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
 
         obs = redact_secrets(obs or "(no output)")[:2000]
         transcript.append({"step": step, "thought": thought, "tool": tool, "args": targs, "observation": obs})
+        if db_path:
+            try:
+                from .exploration import ExplorationStore
+                from .jobs import current_job_id
+                ExplorationStore(db_path).record_trace(
+                    job_id=current_job_id() or "", worker=worker, step=step,
+                    tool=tool, args=targs, observation=obs)
+            except Exception:
+                pass  # trace persistence must never break the assessment
         messages.append({"role": "assistant", "content": reply[:600]})
         messages.append({"role": "user", "content": f"Observation from {tool}:\n{quarantined}\n\nNext JSON action, or a final object if done."})
         messages = compact_agent_messages(messages, keep_recent_turns=2)
@@ -564,4 +683,5 @@ def run_agent(objective: str, target: str, *, llm, scope: Scope, runner,
                       max_tokens=600)
     fin = _extract_json(summ.text or "") or {}
     return {"objective": objective, "target": target, "steps": transcript,
-            "final": redact_secrets(fin.get("final") or (summ.text or "No summary produced.")), "completed": False}
+            "final": redact_secrets(fin.get("final") or (summ.text or "No summary produced.")),
+            "completed": False, "goal_status": "exhausted"}

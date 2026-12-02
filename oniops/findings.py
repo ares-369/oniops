@@ -306,6 +306,26 @@ def compute_priority_score(severity: str, status: str, confidence: str) -> int:
     return min(100, sev_pts + st_pts + conf_pts)
 
 
+def compute_proof_score(status: str, confidence: str, *, has_repro: bool = False,
+                        has_evidence_hash: bool = False,
+                        capture_count: int = 0) -> int:
+    """Deterministic 0-100 PROOF-OF-EXPLOIT score: how well-evidenced a finding
+    is, independent of its severity/urgency (that is compute_priority_score).
+
+    Rewards independent verification, calibrated confidence, a replayable repro
+    command, content-hash integrity, and bound HTTP evidence captures. An
+    unconfirmed finding with no artefacts stays near the floor no matter how
+    severe it claims to be - proof is evidence, not assertion."""
+    st = (status or "").upper()
+    base = {"VERIFIED": 55, "FIXED": 55, "AUTH-GATED": 35,
+            "UNCONFIRMED": 10}.get(st, 20)
+    conf = {"HIGH": 20, "MEDIUM": 10, "LOW": 3}.get((confidence or "").upper(), 5)
+    repro = 10 if has_repro else 0
+    integrity = 8 if has_evidence_hash else 0
+    captures = min(12, 4 * max(0, int(capture_count)))
+    return min(100, base + conf + repro + integrity + captures)
+
+
 _SIG_PREFIX = "hmac-sha256:"
 
 # Strings that older releases used as built-in fallback keys. They are public
@@ -754,6 +774,24 @@ class FindingsLedger:
         )
         return d
 
+    def _proof_enrich(self, d: dict) -> dict:
+        """Attach capture_count + proof_score (needs DB access for captures)."""
+        caps = 0
+        try:
+            if d.get("id"):
+                from .traffic import TrafficStore
+                caps = len(TrafficStore(self.db_path).list_captures(
+                    finding_id=int(d["id"]), limit=1000))
+        except Exception:
+            caps = 0
+        d["capture_count"] = caps
+        d["proof_score"] = compute_proof_score(
+            d.get("status", ""), d.get("confidence", ""),
+            has_repro=bool(d.get("repro_display")),
+            has_evidence_hash=bool(d.get("evidence_sha256")),
+            capture_count=caps)
+        return d
+
     def list_findings(self, target_ip: str = "", limit: int = 100) -> list[dict]:
         with self._conn() as con:
             if target_ip:
@@ -766,14 +804,14 @@ class FindingsLedger:
                     "SELECT * FROM findings ORDER BY id DESC LIMIT ?",
                     (limit,),
                 ).fetchall()
-        return [self._enrich(dict(r)) for r in rows]
+        return [self._proof_enrich(self._enrich(dict(r))) for r in rows]
 
     def get(self, finding_id: int) -> dict | None:
         with self._conn() as con:
             row = con.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone()
         if not row:
             return None
-        return self._enrich(dict(row))
+        return self._proof_enrich(self._enrich(dict(row)))
 
     def _get_raw(self, finding_id: int) -> dict | None:
         """Unredacted row, for internal replay only. Never return this to a client."""
