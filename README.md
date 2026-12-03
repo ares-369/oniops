@@ -703,7 +703,7 @@ python -m oniops triage-gate
 # Purple team: did the SIEM see the assessments OniOps ran in the last 24 hours?
 python -m oniops siem-check
 python -m oniops purple packs
-python -m oniops purple run --pack recon_basic --target 10.0.0.186
+python -m oniops purple run --pack baseline --target 10.0.0.186
 python -m oniops purple-report --since 24h --navigator ./layer.json
 python -m oniops purple-report --tests ./tests.json --alerts ./splunk-export.csv   # offline
 

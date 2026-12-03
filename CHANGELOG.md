@@ -13,7 +13,7 @@ behaviour may still change between releases.
 
 - **Purple Team page & scheduled test packs** (`oniops/purple_runs.py`, `oniops purple`):
   dedicated Purple Team view with a first-run setup checklist, preset ATT&CK-mapped test packs
-  (recon, web, TLS, credential checks with lockout guard), exact start/end/source-IP timing,
+  (ssh-login, recon, services, web with TLS audit, baseline), exact start/end/source-IP timing,
   once/daily/weekly built-in schedules, per-test scorecards (`case`, `alert`, `source`, `logged`,
   `missed`, `unknown`), ATT&CK Navigator export, and history trend.
 - **Actaeon MCP connector** (`oniops/actaeon_link.py`, Settings > SIEM Connection > Actaeon):
